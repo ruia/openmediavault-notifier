@@ -43,7 +43,14 @@ case "$1" in
 		esac
 
 		echo "Deploying notifier configuration ..."
-		if ! LC_ALL=C.UTF-8 omv-salt deploy run --no-color --quiet notifier; then
+		if LC_ALL=C.UTF-8 omv-salt deploy run --no-color --quiet notifier; then
+			marker="/etc/openmediavault-notifier/mtproxy.purging"
+			if [ -f "${marker}" ]; then
+				(
+					flock -x -w 30 9 && rm -f -- "${marker}"
+				) 9</etc/openmediavault-notifier/mtproxy.lifecycle.lock
+			fi
+		else
 			echo "Deploying the notifier configuration failed, apply the pending changes in the web interface." >&2
 			omv_module_set_dirty notifier
 		fi

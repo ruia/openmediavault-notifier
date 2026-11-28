@@ -106,17 +106,34 @@ Saving checks the format of the link, the API ID, the API hash and the chat
 id, not whether they work: use the test button for that. Switching a channel
 back to the Bot API clears the three MTProxy fields.
 
-MTProxy delivery runs a helper with the interpreter at
-`/opt/openmediavault-notifier-mtproxy/bin/python3`, which holds TDLib,
-Telegram's own client library. The runtime and the helper are not shipped
-yet, until they are an MTProxy channel reports that the runtime is not
-installed. Progress is tracked in
-[#3](https://github.com/ruia/openmediavault-notifier/issues/3).
+Install the optional runtime as root on Debian 13 (amd64 or arm64):
 
-The proxy link, the API hash and the bot token never appear on a command
-line: they reach `omv-notifier` and the helper on stdin. Error messages show
-them as `***`. The proxy cannot read the messages or the bot token, it only
-forwards Telegram's encrypted traffic.
+```sh
+apt install python3-venv
+python3 -m venv /opt/openmediavault-notifier-mtproxy
+/opt/openmediavault-notifier-mtproxy/bin/pip install --only-binary=:all: --require-hashes \
+  -r /usr/share/openmediavault-notifier/requirements-mtproxy.txt
+```
+
+The pinned `python-telegram` wheels supply the native TDLib library. It
+runs as `openmediavault-notify` with access to the notifier's settings.
+Give the bot permission to post in the destination, then save, apply and
+test the channel. Start the bot first if you are sending to a private chat.
+
+Bot sessions persist across deliveries under
+`/var/lib/openmediavault-notifier`, accessible to the notification user
+and root. Applying the configuration and starting the helper remove
+unused sessions when their locks are free. Purging the plugin waits for
+active helpers to finish, then deletes the sessions and plugin settings.
+
+After upgrading the plugin, rerun the `pip install` command to apply the
+new pins. To remove the runtime, switch configured MTProxy channels to
+Bot API or remove the channels, apply the changes, then remove
+`/opt/openmediavault-notifier-mtproxy`. The runtime directory is managed
+by the administrator.
+
+The bot token, API hash and proxy secret reach the helper on stdin.
+The plugin masks these values in the helper's error message.
 
 ### Settings
 
@@ -208,7 +225,10 @@ notification user. The helper:
 - exits 0 once Telegram confirmed the message
 - otherwise exits non-zero, the last line it writes to stderr becomes the
   error message, with the bot token, API hash and proxy secret masked
-- is stopped after 30 seconds
+- is stopped after 30 seconds, including time spent waiting for the bot
+  session lock
+- can reauthorize a revoked session once before attempting to send the
+  message
 
 `omvnotifier/mtproto.py` checks the format of the settings before the helper
 starts, so the helper receives a well-formed request. Whether the proxy, the

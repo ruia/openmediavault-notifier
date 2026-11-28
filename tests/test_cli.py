@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import os
@@ -221,6 +222,22 @@ class CheckMTProxyCommandTest(CliTestCase):
         code, _, err = self.check(apiid="abc")
         self.assertEqual(code, 1)
         self.assertIn("API ID", err)
+
+
+class PruneMTProxyCommandTest(CliTestCase):
+    def test_removes_an_orphan_without_loading_tdlib(self):
+        root = self.config_path.parent
+        (root / "mtproxy.lifecycle.lock").touch()
+        state = root / "state"
+        state.mkdir()
+        orphan = state / hashlib.sha256(b"orphan").hexdigest()
+        orphan.mkdir()
+        write_config(self.config_path)
+
+        with mock.patch("omvnotifier.mtproxy_sessions.STATE_DIRECTORY", state):
+            self.assertEqual(self.run_cli("prune-mtproxy-sessions"), (0, "", ""))
+
+        self.assertFalse(orphan.exists())
 
 
 class EventsCommandTest(CliTestCase):
