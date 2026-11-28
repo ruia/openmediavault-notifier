@@ -39,37 +39,37 @@ class SessionsTest(unittest.TestCase):
 
     def test_busy_orphan_survives_until_a_later_prune(self):
         write_config(self.config, channels=[
-            raw_channel(type="telegram", transport="mtproxy", token="busy"),
+            raw_channel(type="telegram", transport="mtproxy", token="busy", chatid="42"),
         ])
-        with mtproxy_sessions.open_session(self.config, "busy", time.monotonic() + 1, self.state) as directory:
+        with mtproxy_sessions.open_session(self.config, "busy", 42, time.monotonic() + 1, self.state) as directory:
             write_config(self.config, channels=[])
             mtproxy_sessions.prune(self.config, self.state)
             self.assertTrue(directory.is_dir())
         mtproxy_sessions.prune(self.config, self.state)
         self.assertFalse(directory.exists())
         with self.assertRaisesRegex(mtproxy_sessions.SessionError, "no longer"):
-            with mtproxy_sessions.open_session(self.config, "busy", time.monotonic() + 1, self.state):
+            with mtproxy_sessions.open_session(self.config, "busy", 42, time.monotonic() + 1, self.state):
                 self.fail("an obsolete request reopened a session")
 
     def test_purge_marker_prevents_new_session(self):
         write_config(self.config, channels=[
-            raw_channel(type="telegram", transport="mtproxy", token="active"),
+            raw_channel(type="telegram", transport="mtproxy", token="active", chatid="42"),
         ])
         (self.config.parent / "mtproxy.purging").touch()
 
         with self.assertRaises(mtproxy_sessions.Purging):
-            with mtproxy_sessions.open_session(self.config, "active", time.monotonic() + 1, self.state):
+            with mtproxy_sessions.open_session(self.config, "active", 42, time.monotonic() + 1, self.state):
                 self.fail("a new session started during purge")
 
         self.assertEqual(list(self.state.iterdir()), [])
 
     def test_second_delivery_times_out_while_session_is_in_use(self):
         write_config(self.config, channels=[
-            raw_channel(type="telegram", transport="mtproxy", token="busy"),
+            raw_channel(type="telegram", transport="mtproxy", token="busy", chatid="42"),
         ])
-        with mtproxy_sessions.open_session(self.config, "busy", time.monotonic() + 1, self.state):
+        with mtproxy_sessions.open_session(self.config, "busy", 42, time.monotonic() + 1, self.state):
             with self.assertRaisesRegex(mtproxy_sessions.SessionError, "another MTProxy delivery is still running"):
-                with mtproxy_sessions.open_session(self.config, "busy", time.monotonic() + 0.025, self.state):
+                with mtproxy_sessions.open_session(self.config, "busy", 42, time.monotonic() + 0.025, self.state):
                     self.fail("two deliveries opened the same session")
 
     def test_token_rotation_keeps_old_session_until_last_reference_is_removed(self):

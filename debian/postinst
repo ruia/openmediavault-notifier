@@ -42,17 +42,22 @@ case "$1" in
 			;;
 		esac
 
+		marker="/etc/openmediavault-notifier/mtproxy.purging"
+		recovery_failed=0
 		echo "Deploying notifier configuration ..."
 		if LC_ALL=C.UTF-8 omv-salt deploy run --no-color --quiet notifier; then
-			marker="/etc/openmediavault-notifier/mtproxy.purging"
-			if [ -f "${marker}" ]; then
-				(
-					flock -x -w 30 9 && rm -f -- "${marker}"
-				) 9</etc/openmediavault-notifier/mtproxy.lifecycle.lock
+			if [ -f "${marker}" ] && ! (
+				flock -x -w 30 9 && rm -f -- "${marker}"
+			) 9</etc/openmediavault-notifier/mtproxy.lifecycle.lock; then
+				recovery_failed=1
 			fi
 		else
-			echo "Deploying the notifier configuration failed, apply the pending changes in the web interface." >&2
 			omv_module_set_dirty notifier
+			if [ -f "${marker}" ]; then
+				recovery_failed=1
+			else
+				echo "Deploying the notifier configuration failed, apply the pending changes in the web interface." >&2
+			fi
 		fi
 		if [ "${postfix_changed}" = "1" ]; then
 			echo "Updating the Postfix configuration ..."
@@ -60,6 +65,11 @@ case "$1" in
 					! LC_ALL=C.UTF-8 omv-salt deploy run --no-color --quiet postfix; then
 				echo "Updating the Postfix configuration failed. Run 'omv-salt stage run prepare' and 'omv-salt deploy run postfix' once the problem is fixed." >&2
 			fi
+		fi
+
+		if [ "${recovery_failed}" = "1" ]; then
+			echo "Could not recover MTProxy after an incomplete purge. Retry with 'dpkg --configure openmediavault-notifier'." >&2
+			exit 1
 		fi
 
 		dpkg-trigger update-workbench

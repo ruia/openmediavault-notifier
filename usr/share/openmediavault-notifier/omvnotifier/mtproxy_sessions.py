@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import config
+from . import config, mtproto
 
 STATE_DIRECTORY = Path("/var/lib/openmediavault-notifier")
 LIFECYCLE_LOCK = "mtproxy.lifecycle.lock"
@@ -26,11 +26,28 @@ def _key(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _active_keys(config_file):
-    return {
-        _key(channel.token) for channel in config.load(config_file).channels
+def _mtproxy_channels(config_file):
+    return (
+        channel for channel in config.load(config_file).channels
         if channel.type == "telegram" and channel.transport == "mtproxy" and channel.token
-    }
+    )
+
+
+def _active_keys(config_file):
+    return {_key(channel.token) for channel in _mtproxy_channels(config_file)}
+
+
+def _destination_enabled(config_file, token, chat_id):
+    for channel in _mtproxy_channels(config_file):
+        if not channel.enable or channel.token != token:
+            continue
+        try:
+            configured_id = mtproto.parse_chat_id(channel.chatid)
+        except mtproto.MTProtoError:
+            continue
+        if configured_id == chat_id:
+            return True
+    return False
 
 
 @contextmanager
@@ -85,7 +102,7 @@ def prune(config_file, state=STATE_DIRECTORY, *, deadline=None):
 
 
 @contextmanager
-def open_session(config_file, token, deadline, state=STATE_DIRECTORY):
+def open_session(config_file, token, chat_id, deadline, state=STATE_DIRECTORY):
     key = _key(token)
     with _lifecycle(config_file), _session_lock(state, key) as lock:
         while True:
@@ -99,8 +116,8 @@ def open_session(config_file, token, deadline, state=STATE_DIRECTORY):
                 time.sleep(min(0.05, remaining))
         if config_file.with_name(PURGING).exists():
             raise Purging("MTProxy sessions are being removed")
-        if key not in _active_keys(config_file):
-            raise SessionError("the MTProxy bot is no longer in the applied configuration")
+        if not _destination_enabled(config_file, token, chat_id):
+            raise SessionError("the MTProxy destination is no longer enabled in the applied configuration")
         directory = state / key
         directory.mkdir(mode=0o700, exist_ok=True)
         if directory.is_symlink() or not directory.is_dir():

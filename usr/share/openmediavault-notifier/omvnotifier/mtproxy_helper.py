@@ -212,10 +212,11 @@ def main():
     shutdown_deadline = started + mtproto.TIMEOUT - 1
     try:
         request = json.load(sys.stdin)
+        chat_id = mtproto.parse_chat_id(request["chat_id"])
         config_file = config.config_path()
         mtproxy_sessions.prune(config_file, deadline=deadline)
         lock_deadline = min(deadline, time.monotonic() + LOCK_WAIT)
-        with mtproxy_sessions.open_session(config_file, request["bot_token"], lock_deadline) as directory:
+        with mtproxy_sessions.open_session(config_file, request["bot_token"], chat_id, lock_deadline) as directory:
             send(request, directory, _new_client, deadline, shutdown_deadline)
     except (DeliveryError, mtproto.MTProtoError, mtproxy_sessions.SessionError, config.ConfigError) as exc:
         print(" ".join(str(exc).splitlines()), file=sys.stderr)

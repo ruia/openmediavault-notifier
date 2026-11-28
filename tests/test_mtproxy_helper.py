@@ -1,10 +1,17 @@
+import hashlib
+import io
+import json
 import tempfile
 import time
 import unittest
 from collections import deque
+from contextlib import redirect_stderr
+from functools import partial
 from pathlib import Path
+from unittest.mock import patch
 
-from omvnotifier import mtproto, mtproxy_helper
+from helpers import raw_channel, write_config
+from omvnotifier import mtproto, mtproxy_helper, mtproxy_sessions
 
 REQUEST = {
     "api_id": 123456, "api_hash": "a" * 32, "bot_token": "test-token",
@@ -138,3 +145,42 @@ class HelperTest(unittest.TestCase):
             with self.assertRaisesRegex(mtproto.MTProtoError, "chat ID must be numeric"):
                 mtproxy_helper.send({**REQUEST, "chat_id": "@test_channel"}, Path(temp),
                                     make_client, deadline, deadline + 1)
+
+    def test_apply_rejects_the_old_destination_and_preserves_the_bot_session(self):
+        token = REQUEST["bot_token"]
+        previous_chat_id = "-1009876543210"
+        td = FakeTD()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config = root / "config.json"
+            config.with_name(mtproxy_sessions.LIFECYCLE_LOCK).touch()
+            state = root / "state"
+            directory = state / hashlib.sha256(token.encode()).hexdigest()
+            directory.mkdir(parents=True)
+            database = directory / "tdlib.db"
+            database.touch()
+            write_config(config, channels=[
+                raw_channel(type="telegram", transport="mtproxy", token=token, chatid=previous_chat_id, enable=False),
+                raw_channel(type="telegram", transport="mtproxy", token=token, chatid="@legacy"),
+                raw_channel(type="telegram", transport="mtproxy", token=token, chatid="-01001234567890"),
+            ])
+
+            with (
+                patch.object(mtproxy_helper.config, "config_path", return_value=config),
+                patch.object(mtproxy_sessions, "prune", partial(mtproxy_sessions.prune, state=state)),
+                patch.object(mtproxy_sessions, "open_session", partial(mtproxy_sessions.open_session, state=state)),
+                patch.object(mtproxy_helper, "_new_client", return_value=td) as new_client,
+                redirect_stderr(io.StringIO()) as errors,
+            ):
+                with patch("sys.stdin", io.StringIO(json.dumps({**REQUEST, "chat_id": previous_chat_id}))):
+                    self.assertEqual(mtproxy_helper.main(), 1)
+                self.assertIn("destination", errors.getvalue())
+                new_client.assert_not_called()
+                with patch("sys.stdin", io.StringIO(json.dumps(REQUEST))):
+                    self.assertEqual(mtproxy_helper.main(), 0)
+
+            self.assertTrue(database.exists())
+            params = next(call for call in td.calls if call["@type"] == "setTdlibParameters")
+            self.assertEqual(params["database_directory"], str(directory))
+            sent = [call["chat_id"] for call in td.calls if call["@type"] == "sendMessage"]
+            self.assertEqual(sent, [int(REQUEST["chat_id"])])
