@@ -42,6 +42,8 @@ class ParseProxyTest(unittest.TestCase):
                 {"server": "proxy.example", "port": 443, "secret": FAKE_TLS},
             f"https://t.me/proxy?server=[2001:db8::1]&port=443&secret={SECRET}":
                 {"server": "2001:db8::1", "port": 443, "secret": SECRET},
+            f"tg://proxy?server=proxy.example.&port=443&secret={SECRET}":
+                {"server": "proxy.example.", "port": 443, "secret": SECRET},
         }
         for link, expected in cases.items():
             with self.subTest(link=link):
@@ -59,6 +61,9 @@ class ParseProxyTest(unittest.TestCase):
             f"https://t.me/proxy?server=p&port=0&secret={secret}",
             f"https://t.me/proxy?server=p&port=70000&secret={secret}",
             f"https://t.me/proxy?server=bad_host!&port=443&secret={secret}",
+            *(f"https://t.me/proxy?server={server}&port=443&secret={secret}"
+              for server in ("proxy..example", ".proxy.example", "proxy.example..", "-",
+                             "-proxy.example", "proxy-.example", "a" * 64 + ".example")),
             f"https://t.me/proxy?server=p&port=443&secret={'f' * 30}",
             f"https://t.me/proxy?server=p&port=443&secret=dd{'f' * 34}",
             f"https://t.me/proxy?server=p&port=443&secret=ee{'f' * 32}",

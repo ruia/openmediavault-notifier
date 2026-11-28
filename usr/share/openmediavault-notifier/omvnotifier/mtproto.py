@@ -15,6 +15,8 @@ RUNTIME_PYTHON = "/opt/openmediavault-notifier-mtproxy/bin/python3"
 HELPER = Path(__file__).with_name("mtproxy_helper.py")
 TIMEOUT = 30
 PROXY_LINKS = (("https", "t.me", "/proxy"), ("tg", "proxy", ""))
+HOSTNAME_LABEL = r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)"
+HOSTNAME = rf"{HOSTNAME_LABEL}(\.{HOSTNAME_LABEL})*\.?"
 
 
 class MTProtoError(RuntimeError):
@@ -66,7 +68,7 @@ def parse_proxy(link: str) -> dict:
         server, = fields["server"]
         port, = fields["port"]
         secret, = fields["secret"]
-        if not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", server):
+        if not (len(server) <= 253 and re.fullmatch(HOSTNAME, server)):
             server = str(ipaddress.IPv6Address(server.removeprefix("[").removesuffix("]")))
         if not re.fullmatch(r"[0-9]{1,5}", port) or not 0 < int(port) <= 65535:
             raise ValueError

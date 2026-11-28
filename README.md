@@ -102,8 +102,9 @@ After saving, apply the pending configuration, then use the test button.
   - the API ID and API hash of an application registered at
     [my.telegram.org](https://my.telegram.org/apps)
 
-Saving checks the link and the API credentials. Switching a channel back to
-the Bot API clears the three MTProxy fields.
+Saving checks the format of the link, the API ID, the API hash and the chat
+id, not whether they work: use the test button for that. Switching a channel
+back to the Bot API clears the three MTProxy fields.
 
 MTProxy delivery runs a helper with the interpreter at
 `/opt/openmediavault-notifier-mtproxy/bin/python3`, which holds TDLib,
@@ -152,10 +153,9 @@ network timeouts and always exits 0 so mail delivery is never affected.
 journalctl -t omv-notifier -n 50          # delivery log
 omv-notifier test <channel uuid>          # same as the test button
 omv-notifier events                       # known event classes
-cat /etc/openmediavault-notifier/config.json
 ```
 
-Channel uuids are in the datatable row (edit URL) or in `config.json`.
+Channel uuids are in the datatable row (edit URL).
 
 ## Development
 
@@ -202,15 +202,17 @@ Telegram channels with the MTProxy connection hand the message to
 notification user. The helper:
 
 - reads one JSON object on stdin: `api_id` (number), `api_hash`,
-  `bot_token`, `chat_id`, `proxy` (`server`, `port` as a number, `secret` in
-  hex) and `text`
+  `bot_token`, `chat_id` (a string for numeric ids too, `"-1001234567890"` or
+  `"@nas_alerts"`), `proxy` (`server`, `port` as a number, `secret` in hex)
+  and `text`
 - exits 0 once Telegram confirmed the message
 - otherwise exits non-zero, the last line it writes to stderr becomes the
   error message, with the bot token, API hash and proxy secret masked
 - is stopped after 30 seconds
 
-`omvnotifier/mtproto.py` validates the settings before the helper starts, so
-the helper receives a well-formed request.
+`omvnotifier/mtproto.py` checks the format of the settings before the helper
+starts, so the helper receives a well-formed request. Whether the proxy, the
+credentials and the chat work is only known once the helper tries them.
 
 ### Roadmap
 

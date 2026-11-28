@@ -151,7 +151,7 @@ def _channel(item) -> Channel:
     channel_type = _str(item, "type")
     if channel_type not in CHANNEL_TYPES:
         raise ConfigError(f"channel '{item.get('name', '?')}' has unknown type '{channel_type}'")
-    transport = _str(item, "transport")
+    transport = _optional_str(item, "transport", "botapi")
     if transport not in TELEGRAM_TRANSPORTS:
         raise ConfigError(f"channel '{item.get('name', '?')}' has unknown connection '{transport}'")
     return Channel(
@@ -163,9 +163,9 @@ def _channel(item) -> Channel:
         token=_str(item, "token").strip(),
         chatid=_str(item, "chatid").strip(),
         transport=transport,
-        mtproxy=_str(item, "mtproxy").strip(),
-        apiid=_str(item, "apiid").strip(),
-        apihash=_str(item, "apihash").strip(),
+        mtproxy=_optional_str(item, "mtproxy").strip(),
+        apiid=_optional_str(item, "apiid").strip(),
+        apihash=_optional_str(item, "apihash").strip(),
         topic=_str(item, "topic").strip(),
         recipients=_csv(_str(item, "recipients")),
         sendername=_str(item, "sendername").strip(),
@@ -223,6 +223,10 @@ def _str(obj, key) -> str:
     if isinstance(value, bool) or not isinstance(value, (str, int, float)):
         raise ConfigError(f"configuration key '{key}' must be a string")
     return str(value)
+
+
+def _optional_str(obj, key, default="") -> str:
+    return _str(obj, key) if key in obj else default
 
 
 def _int(obj, key) -> int:
