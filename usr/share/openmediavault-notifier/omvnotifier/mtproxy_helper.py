@@ -128,11 +128,8 @@ class Client:
             self.call("checkAuthenticationBotToken", token=request["bot_token"])
             self._wait_for_auth(READY)
 
-    def find_chat(self, target):
+    def find_chat(self, chat_id):
         self.stage = "chat"
-        if target.startswith("@"):
-            return self.call("searchPublicChat", username=target[1:])["id"]
-        chat_id = int(target)
         try:
             return self.call("getChat", chat_id=chat_id)["id"]
         except TDLibError as exc:
@@ -181,12 +178,13 @@ class Client:
 
 
 def send(request, directory, make_client, deadline, shutdown_deadline):
+    chat_id = mtproto.parse_chat_id(request["chat_id"])
     for attempt in range(2):
         client = Client(make_client(), deadline)
         reset = False
         try:
             client.connect(request, directory)
-            client.post(client.find_chat(request["chat_id"]), request["text"])
+            client.post(client.find_chat(chat_id), request["text"])
             return
         except AuthorizationLost as exc:
             if client.sending:
@@ -219,7 +217,7 @@ def main():
         lock_deadline = min(deadline, time.monotonic() + LOCK_WAIT)
         with mtproxy_sessions.open_session(config_file, request["bot_token"], lock_deadline) as directory:
             send(request, directory, _new_client, deadline, shutdown_deadline)
-    except (DeliveryError, mtproxy_sessions.SessionError, config.ConfigError) as exc:
+    except (DeliveryError, mtproto.MTProtoError, mtproxy_sessions.SessionError, config.ConfigError) as exc:
         print(" ".join(str(exc).splitlines()), file=sys.stderr)
         return 1
     except (ImportError, OSError):

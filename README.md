@@ -93,14 +93,19 @@ After saving, apply the pending configuration, then use the test button.
 #### Telegram connection
 
 - Bot API (HTTPS), the default: messages go to `api.telegram.org` over
-  HTTPS. Nothing else is needed.
+  HTTPS. The chat ID can be numeric or an `@username`.
 - MTProxy: for networks that block `api.telegram.org` but can reach a
-  Telegram proxy. Besides the bot token and chat id (a numeric chat id or an
-  `@username`) it needs:
+  Telegram proxy. Besides the bot token and a numeric chat ID, it needs:
   - the proxy link as shared in Telegram, `https://t.me/proxy?…` or
     `tg://proxy?…`, with a simple, `dd` or `ee` (Fake TLS) secret
   - the API ID and API hash of an application registered at
     [my.telegram.org](https://my.telegram.org/apps)
+
+For MTProxy, enter the full numeric chat ID, for example
+`-1001234567890` for a channel. This avoids Telegram's username lookup
+rate limit and temporary `FLOOD_WAIT` restrictions. If an MTProxy channel
+was configured with an `@username`, replace it with the numeric ID, then
+save and apply the configuration. [Telegram API errors](https://core.telegram.org/api/errors)
 
 Saving checks the format of the link, the API ID, the API hash and the chat
 id, not whether they work: use the test button for that. Switching a channel
@@ -219,8 +224,8 @@ Telegram channels with the MTProxy connection hand the message to
 notification user. The helper:
 
 - reads one JSON object on stdin: `api_id` (number), `api_hash`,
-  `bot_token`, `chat_id` (a string for numeric ids too, `"-1001234567890"` or
-  `"@nas_alerts"`), `proxy` (`server`, `port` as a number, `secret` in hex)
+  `bot_token`, `chat_id` (a numeric ID encoded as a string, such as
+  `"-1001234567890"`), `proxy` (`server`, `port` as a number, `secret` in hex)
   and `text`
 - exits 0 once Telegram confirmed the message
 - otherwise exits non-zero, the last line it writes to stderr becomes the

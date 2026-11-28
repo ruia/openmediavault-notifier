@@ -4,7 +4,7 @@ import unittest
 from collections import deque
 from pathlib import Path
 
-from omvnotifier import mtproxy_helper
+from omvnotifier import mtproto, mtproxy_helper
 
 REQUEST = {
     "api_id": 123456, "api_hash": "a" * 32, "bot_token": "test-token",
@@ -37,7 +37,7 @@ class FakeTD:
             response = {"@type": "proxy", "is_enabled": True}
         elif kind == "checkAuthenticationBotToken":
             self.events.append(auth("authorizationStateReady"))
-        elif kind in ("getChat", "searchPublicChat", "createPrivateChat"):
+        elif kind in ("getChat", "createPrivateChat"):
             response = {"@type": "chat", "id": -1001234567890}
             if kind == "getChat" and self.chat_error:
                 response, self.chat_error = self.chat_error, None
@@ -100,10 +100,10 @@ class HelperTest(unittest.TestCase):
         td = FakeTD(failure={"code": 400, "message": "Not enough rights to send text messages"})
 
         with self.assertRaisesRegex(mtproxy_helper.DeliveryError, "400: Not enough rights"):
-            self.deliver(td, request={**REQUEST, "chat_id": "@test_channel"})
+            self.deliver(td)
 
         kinds = [call["@type"] for call in td.calls]
-        self.assertIn("searchPublicChat", kinds)
+        self.assertIn("getChat", kinds)
         self.assertEqual(kinds.count("sendMessage"), 1)
         self.assertTrue(td.stopped)
 
@@ -128,3 +128,13 @@ class HelperTest(unittest.TestCase):
 
         self.assertEqual([call["@type"] for call in td.calls].count("sendMessage"), 1)
         self.assertTrue(td.stopped)
+
+    def test_mtproxy_rejects_a_username_before_starting_tdlib(self):
+        def make_client():
+            self.fail("TDLib must not start for an invalid destination")
+
+        with tempfile.TemporaryDirectory() as temp:
+            deadline = time.monotonic() + 2
+            with self.assertRaisesRegex(mtproto.MTProtoError, "chat ID must be numeric"):
+                mtproxy_helper.send({**REQUEST, "chat_id": "@test_channel"}, Path(temp),
+                                    make_client, deadline, deadline + 1)

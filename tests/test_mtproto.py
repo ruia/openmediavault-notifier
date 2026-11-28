@@ -78,7 +78,7 @@ class ParseProxyTest(unittest.TestCase):
 
 class CheckTest(unittest.TestCase):
     def test_valid_settings(self):
-        for chatid in ("42", "-123", "-1001234567890", "@nas_alerts"):
+        for chatid in ("42", "-123", "-1001234567890"):
             with self.subTest(chatid=chatid):
                 request = mtproto.check(LINK, "123456", API_HASH, chatid)
                 self.assertEqual(request["chat_id"], chatid)
@@ -100,7 +100,7 @@ class CheckTest(unittest.TestCase):
                     mtproto.check(LINK, "123456", apihash, "42")
 
     def test_invalid_chat_id(self):
-        for chatid in ("", "0", "abc", "@", "@bad-name", "12345678901234567"):
+        for chatid in ("", "0", "abc", "@", "@nas_alerts", "9007199254740992", "12345678901234567"):
             with self.subTest(chatid=chatid):
                 with self.assertRaisesRegex(mtproto.MTProtoError, "chat ID"):
                     mtproto.check(LINK, "123456", API_HASH, chatid)

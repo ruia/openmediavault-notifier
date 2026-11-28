@@ -218,6 +218,12 @@ class CheckMTProxyCommandTest(CliTestCase):
         self.assertEqual(err.strip(), "the MTProxy link is not a valid Telegram proxy link")
         self.assertNotIn(self.SECRET, out + err)
 
+    def test_mtproxy_rejects_usernames_on_save(self):
+        code, out, err = self.check(chatid="@nas_alerts")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("chat ID must be numeric", err)
+
     def test_invalid_api_id_is_reported(self):
         code, _, err = self.check(apiid="abc")
         self.assertEqual(code, 1)
