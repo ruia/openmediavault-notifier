@@ -33,12 +33,15 @@ class FakeTD:
         self.chat_error = chat_error
         self.revoke_on_send = revoke_on_send
         self.stopped = False
+        self.errors = {}
 
     def send(self, request):
         kind = request["@type"]
         self.calls.append(request)
         response = {"@type": "ok"}
-        if kind == "setTdlibParameters":
+        if kind in self.errors:
+            response = self.errors[kind]
+        elif kind == "setTdlibParameters":
             self.events.append(auth(self.first_auth))
         elif kind == "addProxy":
             response = {"@type": "proxy", "is_enabled": True}
@@ -78,6 +81,89 @@ class HelperTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             deadline = time.monotonic() + 2
             mtproxy_helper.send(request, Path(temp), lambda: td, deadline, deadline + 1)
+
+    def run_helper(self, td, expected, reason, sends, *, lock_wait=2):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config = root / "config.json"
+            config.with_name(mtproxy_sessions.LIFECYCLE_LOCK).touch()
+            write_config(config, channels=[
+                raw_channel(type="telegram", transport="mtproxy", token=REQUEST["bot_token"], chatid=REQUEST["chat_id"]),
+            ])
+            with (
+                patch.object(mtproxy_helper.config, "config_path", return_value=config),
+                patch.object(mtproxy_sessions, "prune", partial(mtproxy_sessions.prune, state=root)),
+                patch.object(mtproxy_sessions, "open_session", partial(mtproxy_sessions.open_session, state=root)),
+                patch.object(mtproxy_helper, "LOCK_WAIT", lock_wait),
+                patch.object(mtproxy_helper, "_new_client", return_value=td),
+                patch("sys.stdin", io.StringIO(json.dumps(REQUEST))),
+                redirect_stderr(io.StringIO()) as errors,
+            ):
+                status = mtproxy_helper.main()
+            self.assertEqual(status, expected, errors.getvalue())
+            if reason:
+                self.assertIn(reason, errors.getvalue().splitlines()[-1])
+            self.assertEqual(td.stopped, lock_wait > 0)
+            self.assertEqual(sum(call["@type"] == "sendMessage" for call in td.calls), sends)
+
+    def test_lock_timeout_is_temporary(self):
+        self.run_helper(FakeTD(), 75, "lock deadline", 0, lock_wait=0)
+
+    def test_direct_tdlib_errors(self):
+        for method, code, message, expected in (
+            ("addProxy", 408, "Timeout", 75),
+            ("getChat", 408, "Timeout", 75),
+            ("sendMessage", 408, "Timeout", 75),
+            ("sendMessage", 429, "Too Many Requests: retry after 10", 75),
+            ("sendMessage", 500, "Internal Server Error", 75),
+            ("getChat", 400, "Chat not found", 1),
+            ("addProxy", 400, "Invalid proxy", 1),
+            ("sendMessage", 403, "Forbidden", 1),
+            ("sendMessage", 499, "Unknown", 1),
+            ("checkAuthenticationBotToken", 401, "ACCESS_TOKEN_INVALID", 1),
+        ):
+            with self.subTest(method=method, code=code):
+                td = FakeTD(first_auth="authorizationStateWaitPhoneNumber")
+                td.errors[method] = {"@type": "error", "code": code, "message": message}
+                self.run_helper(td, expected, f"{code}: {message}", int(method == "sendMessage"))
+
+    def test_failed_message_and_failed_update_use_the_same_error_codes(self):
+        for immediate in (True, False):
+            for code, expected in ((503, 75), (403, 1)):
+                with self.subTest(immediate=immediate, code=code):
+                    error = {"@type": "error", "code": code, "message": "Send failed"}
+                    td = FakeTD(failure=error)
+                    if immediate:
+                        td.errors["sendMessage"] = {
+                            "@type": "message", "id": 12,
+                            "sending_state": {"@type": "messageSendingStateFailed", "error": error},
+                        }
+                    self.run_helper(td, expected, f"{code}: Send failed", 1)
+
+    def test_deadline_before_and_after_send(self):
+        for stage, status, reason, sends in (
+            ("login", 75, "login: deadline expired", 0),
+            ("confirmation", 75, "send: delivery was not confirmed", 1),
+            ("reset", 75, "could not close the revoked session", 0),
+            ("shutdown", 0, None, 1),
+        ):
+            with self.subTest(stage=stage), patch.object(time, "monotonic", return_value=0) as clock:
+                td = FakeTD()
+                if stage == "reset":
+                    td.chat_error = {"@type": "error", "code": 401, "message": "SESSION_REVOKED"}
+                receive = td.receive
+
+                def receive_until_timeout():
+                    event = receive()
+                    if (stage == "login" and event == auth("authorizationStateReady")
+                            or stage == "confirmation" and event["@type"] == "updateMessageSendSucceeded"
+                            or stage in ("reset", "shutdown") and event == auth("authorizationStateClosed")):
+                        clock.return_value = 30
+                        return None
+                    return event
+
+                td.receive = receive_until_timeout
+                self.run_helper(td, status, reason, sends)
 
     def test_cold_session_confirms_send_through_configured_proxy(self):
         td = FakeTD(first_auth="authorizationStateWaitPhoneNumber")

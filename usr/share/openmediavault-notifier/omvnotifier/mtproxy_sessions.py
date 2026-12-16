@@ -18,6 +18,10 @@ class SessionError(RuntimeError):
     pass
 
 
+class SessionTimeout(SessionError):
+    pass
+
+
 class Purging(SessionError):
     pass
 
@@ -108,7 +112,7 @@ def open_session(config_file, token, chat_id, deadline, state=STATE_DIRECTORY):
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise SessionError("another MTProxy delivery is still running or the lock deadline expired")
+                raise SessionTimeout("another MTProxy delivery is still running or the lock deadline expired")
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break

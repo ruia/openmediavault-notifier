@@ -3,6 +3,7 @@ import hashlib
 import importlib.resources
 import itertools
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -23,6 +24,10 @@ LOCK_WAIT = 2  # shortcut: provisional wait, tune from cold and concurrent sends
 
 
 class DeliveryError(RuntimeError):
+    pass
+
+
+class DeliveryTimeout(DeliveryError):
     pass
 
 
@@ -55,7 +60,7 @@ class Client:
     def _check_time(self):
         if time.monotonic() >= self.deadline:
             reason = "delivery was not confirmed" if self.sending else "deadline expired"
-            raise DeliveryError(f"{self.stage}: {reason}")
+            raise DeliveryTimeout(f"{self.stage}: {reason}")
 
     def read(self):
         self._check_time()
@@ -153,14 +158,14 @@ class Client:
         if state is None:
             return
         if state["@type"] == "messageSendingStateFailed":
-            raise DeliveryError(_error(self.stage, state.get("error", {})))
+            raise TDLibError(self.stage, state.get("error") or {})
         key = (chat, message["id"])
         while key not in self.deliveries:
             self.check_auth()
             self.read()
         event = self.deliveries[key]
         if event["@type"] != "updateMessageSendSucceeded":
-            raise DeliveryError(_error(self.stage, event.get("error") or {}))
+            raise TDLibError(self.stage, event.get("error") or {})
 
     def close(self, deadline, *, reset=False):
         self.stage = "shutdown"
@@ -171,7 +176,7 @@ class Client:
             while self.auth != CLOSED:
                 self.read()
             return True
-        except DeliveryError:
+        except DeliveryTimeout:
             return False
         finally:
             self.td.stop()
@@ -196,7 +201,7 @@ def send(request, directory, make_client, deadline, shutdown_deadline):
             # Close the revoked client before reusing its database and lock.
             closed = client.close(deadline if reset else shutdown_deadline, reset=reset)
         if not closed:
-            raise DeliveryError("login: could not close the revoked session")
+            raise DeliveryTimeout("login: could not close the revoked session")
 
 
 def _new_client():
@@ -220,6 +225,10 @@ def main():
             send(request, directory, _new_client, deadline, shutdown_deadline)
     except (DeliveryError, mtproto.MTProtoError, mtproxy_sessions.SessionError, config.ConfigError) as exc:
         print(" ".join(str(exc).splitlines()), file=sys.stderr)
+        if isinstance(exc, (DeliveryTimeout, mtproxy_sessions.SessionTimeout)):
+            return os.EX_TEMPFAIL
+        if isinstance(exc, TDLibError) and (exc.code in (408, 429) or exc.code in range(500, 600)):
+            return os.EX_TEMPFAIL
         return 1
     except (ImportError, OSError):
         print("MTProxy runtime or session storage is unavailable; see the plugin README", file=sys.stderr)

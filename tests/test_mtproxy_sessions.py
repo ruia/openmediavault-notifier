@@ -68,7 +68,7 @@ class SessionsTest(unittest.TestCase):
             raw_channel(type="telegram", transport="mtproxy", token="busy", chatid="42"),
         ])
         with mtproxy_sessions.open_session(self.config, "busy", 42, time.monotonic() + 1, self.state):
-            with self.assertRaisesRegex(mtproxy_sessions.SessionError, "another MTProxy delivery is still running"):
+            with self.assertRaisesRegex(mtproxy_sessions.SessionTimeout, "another MTProxy delivery is still running"):
                 with mtproxy_sessions.open_session(self.config, "busy", 42, time.monotonic() + 0.025, self.state):
                     self.fail("two deliveries opened the same session")
 

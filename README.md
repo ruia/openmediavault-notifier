@@ -228,12 +228,21 @@ notification user. The helper:
   `"-1001234567890"`), `proxy` (`server`, `port` as a number, `secret` in hex)
   and `text`
 - exits 0 once Telegram confirmed the message
-- otherwise exits non-zero, the last line it writes to stderr becomes the
-  error message, with the bot token, API hash and proxy secret masked
-- is stopped after 30 seconds, including time spent waiting for the bot
-  session lock
+- exits 75 (`EX_TEMPFAIL`) on a session lock timeout, a delivery deadline
+  or a TDLib timeout, rate limit or server error (408, 429 or 5xx).
+  An unreachable proxy can cause the login deadline to expire
+- exits 1 for other handled failures, including invalid credentials,
+  a missing chat or insufficient permissions
+- reports the reason on the last line of stderr. The plugin masks the
+  bot token, API hash and proxy secret
 - can reauthorize a revoked session once before attempting to send the
   message
+
+The helper never repeats a send. If confirmation times out, Telegram may
+already have delivered the message. Retrying could produce a duplicate.
+The plugin stops the helper after 30 seconds, including the session lock
+wait. In that case the plugin reports its own timeout without receiving
+exit status 75.
 
 `omvnotifier/mtproto.py` checks the format of the settings before the helper
 starts, so the helper receives a well-formed request. Whether the proxy, the
