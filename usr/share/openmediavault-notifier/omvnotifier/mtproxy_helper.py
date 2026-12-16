@@ -43,7 +43,6 @@ class TDLibError(DeliveryError):
     def __init__(self, stage, error):
         super().__init__(_error(stage, error))
         self.code = error.get("code")
-        self.message = error.get("message")
 
 
 class Client:
@@ -135,16 +134,7 @@ class Client:
 
     def find_chat(self, chat_id):
         self.stage = "chat"
-        try:
-            return self.call("getChat", chat_id=chat_id)["id"]
-        except TDLibError as exc:
-            if chat_id <= 0 or exc.code != 400 or exc.message not in ("Chat not found", "User not found"):
-                raise
-        # Preserve first delivery to a private chat that TDLib has not loaded yet.
-        chat = self.call("createPrivateChat", user_id=chat_id, force=False)
-        if not chat.get("permissions", {}).get("can_send_basic_messages"):
-            chat = self.call("getChat", chat_id=chat["id"])
-        return chat["id"]
+        return self.call("getChat", chat_id=chat_id)["id"]
 
     def post(self, chat, text):
         self.stage = "send"
@@ -182,8 +172,7 @@ class Client:
             self.td.stop()
 
 
-def send(request, directory, make_client, deadline, shutdown_deadline):
-    chat_id = mtproto.parse_chat_id(request["chat_id"])
+def send(request, chat_id, directory, make_client, deadline, shutdown_deadline):
     for attempt in range(2):
         client = Client(make_client(), deadline)
         reset = False
@@ -219,10 +208,10 @@ def main():
         request = json.load(sys.stdin)
         chat_id = mtproto.parse_chat_id(request["chat_id"])
         config_file = config.config_path()
-        mtproxy_sessions.prune(config_file, deadline=deadline)
+        mtproxy_sessions.prune(config_file, deadline=deadline, strict=False)
         lock_deadline = min(deadline, time.monotonic() + LOCK_WAIT)
         with mtproxy_sessions.open_session(config_file, request["bot_token"], chat_id, lock_deadline) as directory:
-            send(request, directory, _new_client, deadline, shutdown_deadline)
+            send(request, chat_id, directory, _new_client, deadline, shutdown_deadline)
     except (DeliveryError, mtproto.MTProtoError, mtproxy_sessions.SessionError, config.ConfigError) as exc:
         print(" ".join(str(exc).splitlines()), file=sys.stderr)
         if isinstance(exc, (DeliveryTimeout, mtproxy_sessions.SessionTimeout)):

@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import syslog
 import tempfile
 import time
 import unittest
@@ -11,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from helpers import raw_channel, write_config
-from omvnotifier import mtproto, mtproxy_helper, mtproxy_sessions
+from omvnotifier import mtproxy_helper, mtproxy_sessions
 
 REQUEST = {
     "api_id": 123456, "api_hash": "a" * 32, "bot_token": "test-token",
@@ -25,12 +26,11 @@ def auth(state):
 
 
 class FakeTD:
-    def __init__(self, *, first_auth="authorizationStateReady", failure=None, chat_error=None, revoke_on_send=False):
+    def __init__(self, *, first_auth="authorizationStateReady", failure=None, revoke_on_send=False):
         self.events = deque()
         self.calls = []
         self.first_auth = first_auth
         self.failure = failure
-        self.chat_error = chat_error
         self.revoke_on_send = revoke_on_send
         self.stopped = False
         self.errors = {}
@@ -47,14 +47,10 @@ class FakeTD:
             response = {"@type": "proxy", "is_enabled": True}
         elif kind == "checkAuthenticationBotToken":
             self.events.append(auth("authorizationStateReady"))
-        elif kind in ("getChat", "createPrivateChat"):
-            response = {"@type": "chat", "id": -1001234567890}
-            if kind == "getChat" and self.chat_error:
-                response, self.chat_error = self.chat_error, None
-            if kind == "createPrivateChat":
-                response["permissions"] = {"can_send_basic_messages": False}
+        elif kind == "getChat":
+            response = {"@type": "chat", "id": request["chat_id"]}
         elif kind == "sendMessage":
-            msg = {"@type": "message", "id": 12, "chat_id": -1001234567890}
+            msg = {"@type": "message", "id": 12, "chat_id": request["chat_id"]}
             if self.revoke_on_send:
                 self.events.append(auth("authorizationStateLoggingOut"))
                 self.events.append(auth("authorizationStateClosed"))
@@ -80,11 +76,13 @@ class HelperTest(unittest.TestCase):
     def deliver(self, td, *, request=REQUEST):
         with tempfile.TemporaryDirectory() as temp:
             deadline = time.monotonic() + 2
-            mtproxy_helper.send(request, Path(temp), lambda: td, deadline, deadline + 1)
+            mtproxy_helper.send(request, int(request["chat_id"]), Path(temp), lambda: td, deadline, deadline + 1)
 
-    def run_helper(self, td, expected, reason, sends, *, lock_wait=2):
+    def run_helper(self, td, expected, reason, sends, *, lock_wait=2, stale=False):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
+            if stale:
+                (root / ("a" * 64)).mkdir()
             config = root / "config.json"
             config.with_name(mtproxy_sessions.LIFECYCLE_LOCK).touch()
             write_config(config, channels=[
@@ -105,6 +103,22 @@ class HelperTest(unittest.TestCase):
                 self.assertIn(reason, errors.getvalue().splitlines()[-1])
             self.assertEqual(td.stopped, lock_wait > 0)
             self.assertEqual(sum(call["@type"] == "sendMessage" for call in td.calls), sends)
+
+    def test_cleanup_and_logging_errors_do_not_override_delivery(self):
+        for log_error, failure, status in (
+            (None, None, 0),
+            (OSError(), None, 0),
+            (OSError(), {"code": 503, "message": "Unavailable"}, 75),
+        ):
+            with (
+                self.subTest(log_error=log_error, status=status),
+                patch.object(mtproxy_sessions, "shutil") as files,
+                patch("syslog.syslog", side_effect=log_error) as log,
+            ):
+                files.rmtree.side_effect = PermissionError("secret path")
+                self.run_helper(FakeTD(failure=failure), status, "503: Unavailable" if failure else None,
+                                1, stale=True)
+                log.assert_called_once_with(syslog.LOG_WARNING, "omv-notifier: could not remove an unused MTProxy session")
 
     def test_lock_timeout_is_temporary(self):
         self.run_helper(FakeTD(), 75, "lock deadline", 0, lock_wait=0)
@@ -150,7 +164,7 @@ class HelperTest(unittest.TestCase):
             with self.subTest(stage=stage), patch.object(time, "monotonic", return_value=0) as clock:
                 td = FakeTD()
                 if stage == "reset":
-                    td.chat_error = {"@type": "error", "code": 401, "message": "SESSION_REVOKED"}
+                    td.errors["getChat"] = {"@type": "error", "code": 401, "message": "SESSION_REVOKED"}
                 receive = td.receive
 
                 def receive_until_timeout():
@@ -177,13 +191,14 @@ class HelperTest(unittest.TestCase):
         self.assertTrue(td.stopped)
 
     def test_reauthorizes_invalid_session_once_before_sending(self):
-        expired = FakeTD(chat_error={"@type": "error", "code": 401, "message": "SESSION_REVOKED"})
+        expired = FakeTD()
+        expired.errors["getChat"] = {"@type": "error", "code": 401, "message": "SESSION_REVOKED"}
         fresh = FakeTD(first_auth="authorizationStateWaitPhoneNumber")
         clients = iter((expired, fresh))
 
         with tempfile.TemporaryDirectory() as temp:
             deadline = time.monotonic() + 2
-            mtproxy_helper.send(REQUEST, Path(temp), lambda: next(clients), deadline, deadline + 1)
+            mtproxy_helper.send(REQUEST, int(REQUEST["chat_id"]), Path(temp), lambda: next(clients), deadline, deadline + 1)
 
         self.assertTrue(expired.stopped)
         self.assertNotIn("sendMessage", [call["@type"] for call in expired.calls])
@@ -200,15 +215,25 @@ class HelperTest(unittest.TestCase):
         self.assertEqual(kinds.count("sendMessage"), 1)
         self.assertTrue(td.stopped)
 
-    def test_cold_private_chat_keeps_the_existing_rights_refresh(self):
-        td = FakeTD(chat_error={"@type": "error", "code": 400, "message": "Chat not found"})
+    def test_cold_private_chat_uses_get_chat_once(self):
+        td = FakeTD(first_auth="authorizationStateWaitPhoneNumber")
 
         self.deliver(td, request={**REQUEST, "chat_id": "42"})
 
+        calls = [(call["@type"], call["chat_id"]) for call in td.calls if "chat_id" in call]
+        self.assertEqual(calls, [("getChat", 42), ("sendMessage", 42)])
+
+    def test_missing_private_chat_reports_original_error_without_sending(self):
+        td = FakeTD()
+        td.errors["getChat"] = {"@type": "error", "code": 400, "message": "Chat not found"}
+
+        with self.assertRaisesRegex(mtproxy_helper.TDLibError, "400: Chat not found"):
+            self.deliver(td, request={**REQUEST, "chat_id": "42"})
+
         kinds = [call["@type"] for call in td.calls]
-        self.assertLess(kinds.index("createPrivateChat"), kinds.index("sendMessage"))
-        self.assertEqual(kinds.count("getChat"), 2)
-        self.assertEqual(kinds.count("sendMessage"), 1)
+        self.assertEqual(kinds.count("getChat"), 1)
+        self.assertNotIn("createPrivateChat", kinds)
+        self.assertNotIn("sendMessage", kinds)
 
     def test_revoked_during_send_reports_unconfirmed_delivery_without_restarting(self):
         td = FakeTD(revoke_on_send=True)
@@ -217,20 +242,22 @@ class HelperTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             deadline = time.monotonic() + 2
             with self.assertRaisesRegex(mtproxy_helper.DeliveryError, "delivery was not confirmed"):
-                mtproxy_helper.send(REQUEST, Path(temp), lambda: next(clients), deadline, deadline + 1)
+                mtproxy_helper.send(REQUEST, int(REQUEST["chat_id"]), Path(temp), lambda: next(clients), deadline, deadline + 1)
 
         self.assertEqual([call["@type"] for call in td.calls].count("sendMessage"), 1)
         self.assertTrue(td.stopped)
 
     def test_mtproxy_rejects_a_username_before_starting_tdlib(self):
-        def make_client():
-            self.fail("TDLib must not start for an invalid destination")
-
-        with tempfile.TemporaryDirectory() as temp:
-            deadline = time.monotonic() + 2
-            with self.assertRaisesRegex(mtproto.MTProtoError, "chat ID must be numeric"):
-                mtproxy_helper.send({**REQUEST, "chat_id": "@test_channel"}, Path(temp),
-                                    make_client, deadline, deadline + 1)
+        request = {**REQUEST, "chat_id": "@test_channel"}
+        with (
+            patch("sys.stdin", io.StringIO(json.dumps(request))),
+            patch.object(mtproxy_helper.config, "config_path", side_effect=AssertionError("unexpected config access")),
+            patch.object(mtproxy_helper, "_new_client") as make_client,
+            redirect_stderr(io.StringIO()) as errors,
+        ):
+            self.assertEqual(mtproxy_helper.main(), 1)
+        self.assertIn("chat ID must be numeric", errors.getvalue())
+        make_client.assert_not_called()
 
     def test_apply_rejects_the_old_destination_and_preserves_the_bot_session(self):
         token = REQUEST["bot_token"]

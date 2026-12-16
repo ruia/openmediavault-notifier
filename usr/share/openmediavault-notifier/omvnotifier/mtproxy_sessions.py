@@ -3,6 +3,7 @@ import hashlib
 import os
 import re
 import shutil
+import syslog
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -83,7 +84,7 @@ def _session_lock(state, key):
         yield lock
 
 
-def prune(config_file, state=STATE_DIRECTORY, *, deadline=None):
+def prune(config_file, state=STATE_DIRECTORY, *, deadline=None, strict=True):
     with _lifecycle(config_file):
         active = _active_keys(config_file)
         for directory in state.iterdir():
@@ -103,6 +104,13 @@ def prune(config_file, state=STATE_DIRECTORY, *, deadline=None):
                         shutil.rmtree(directory)
                     except FileNotFoundError:
                         pass
+                    except OSError:
+                        if strict:
+                            raise
+                        try:
+                            syslog.syslog(syslog.LOG_WARNING, "omv-notifier: could not remove an unused MTProxy session")
+                        except OSError:
+                            pass
 
 
 @contextmanager

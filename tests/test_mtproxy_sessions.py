@@ -1,8 +1,10 @@
 import hashlib
+import shutil
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from helpers import raw_channel, write_config
 from omvnotifier import config, mtproxy_sessions
@@ -36,6 +38,25 @@ class SessionsTest(unittest.TestCase):
 
         self.assertTrue((keep / "tdlib.db").is_file())
         self.assertFalse(orphan.exists())
+
+    def test_failed_removal_is_strict_only_on_apply(self):
+        write_config(self.config, channels=[])
+        stuck = self.session("stuck")
+        remove = shutil.rmtree
+
+        def remove_unless_stuck(path):
+            if path == stuck:
+                raise PermissionError
+            remove(path)
+
+        with patch("shutil.rmtree", side_effect=remove_unless_stuck), patch("syslog.syslog"):
+            with self.assertRaises(PermissionError):
+                mtproxy_sessions.prune(self.config, self.state)
+            other = self.session("other")
+            with patch.object(Path, "iterdir", return_value=iter((stuck, other))):
+                mtproxy_sessions.prune(self.config, self.state, strict=False)
+        self.assertTrue(stuck.exists())
+        self.assertFalse(other.exists())
 
     def test_busy_orphan_survives_until_a_later_prune(self):
         write_config(self.config, channels=[

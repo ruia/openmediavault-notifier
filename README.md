@@ -102,8 +102,8 @@ After saving, apply the pending configuration, then use the test button.
     [my.telegram.org](https://my.telegram.org/apps)
 
 For MTProxy, enter the full numeric chat ID, for example
-`-1001234567890` for a channel. This avoids Telegram's username lookup
-rate limit and temporary `FLOOD_WAIT` restrictions. If an MTProxy channel
+`-1001234567890` for a channel. A numeric ID stays valid when a channel
+changes its username and avoids rate-limited username lookups. If an MTProxy channel
 was configured with an `@username`, replace it with the numeric ID, then
 save and apply the configuration. [Telegram API errors](https://core.telegram.org/api/errors)
 
@@ -128,7 +128,10 @@ test the channel. Start the bot first if you are sending to a private chat.
 Bot sessions persist across deliveries under
 `/var/lib/openmediavault-notifier`, accessible to the notification user
 and root. Applying the configuration and starting the helper remove
-unused sessions when their locks are free. Purging the plugin waits for
+unused sessions when their locks are free. Apply reports cleanup errors.
+If deleting an unused session fails during delivery, the helper logs a
+warning and continues with the current notification.
+Purging the plugin waits for
 active helpers to finish, then deletes the sessions and plugin settings.
 
 After upgrading the plugin, rerun the `pip install` command to apply the
@@ -238,8 +241,8 @@ notification user. The helper:
 - can reauthorize a revoked session once before attempting to send the
   message
 
-The helper never repeats a send. If confirmation times out, Telegram may
-already have delivered the message. Retrying could produce a duplicate.
+The helper sends once. If confirmation times out, Telegram may already
+have delivered the message.
 The plugin stops the helper after 30 seconds, including the session lock
 wait. In that case the plugin reports its own timeout without receiving
 exit status 75.
