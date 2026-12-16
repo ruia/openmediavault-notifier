@@ -114,7 +114,7 @@ data:
       - type: textInput
         name: chatid
         label: _("Chat ID")
-        hint: _("The Telegram chat, group or channel that receives the messages.")
+        hint: _("Use a numeric Telegram chat ID for MTProxy. Bot API also accepts an @username.")
         value: ""
         modifiers:
           - type: visible

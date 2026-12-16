@@ -29,8 +29,7 @@ def check(mtproxy: str, apiid: str, apihash: str, chatid: str) -> dict:
         raise MTProtoError("the API ID must be the number shown at my.telegram.org")
     if not re.fullmatch(r"[0-9a-fA-F]{32}", apihash):
         raise MTProtoError("the API hash must be the 32 character value shown at my.telegram.org")
-    if not (re.fullmatch(r"@[A-Za-z0-9_]{1,32}", chatid) or _is_numeric_chat_id(chatid)):
-        raise MTProtoError("the chat ID must be a numeric chat ID or an @username")
+    parse_chat_id(chatid)
     return {"api_id": int(apiid), "api_hash": apihash, "chat_id": chatid, "proxy": proxy}
 
 
@@ -90,8 +89,12 @@ def _decode_secret(secret: str) -> bytes:
     return base64.b64decode(secret + "=" * (-len(secret) % 4), altchars=b"-_", validate=True)
 
 
-def _is_numeric_chat_id(chatid: str) -> bool:
-    return re.fullmatch(r"-?[0-9]{1,16}", chatid) is not None and 0 < abs(int(chatid)) < 2**53
+def parse_chat_id(chatid: str) -> int:
+    if isinstance(chatid, str) and re.fullmatch(r"-?[0-9]{1,16}", chatid):
+        value = int(chatid)
+        if 0 < abs(value) < 2**53:
+            return value
+    raise MTProtoError("the MTProxy chat ID must be numeric (for example, -1001234567890)")
 
 
 def _last_line(text: str) -> str:

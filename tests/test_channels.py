@@ -88,6 +88,12 @@ class HttpChannelTest(unittest.TestCase):
         self.assertEqual(payload["chat_id"], "-100")
         self.assertTrue(payload["text"].startswith("nas: Disk Media"))
 
+    def test_telegram_bot_api_accepts_username(self):
+        channel = make_channel(type="telegram", token="123:abc", chatid="@nas_alerts")
+        channels.deliver(channel, rendered(), self.config)
+        _, payload = self.request()
+        self.assertEqual(payload["chat_id"], "@nas_alerts")
+
     def test_ntfy_json_publish_with_token(self):
         channels.deliver(make_channel(type="ntfy", url="https://ntfy.sh/", topic="nas", token="tk_x"), rendered("critical"), self.config)
         request, payload = self.request()
