@@ -3,17 +3,23 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from omvnotifier import channels, cli, enrich, message, render
+from omvnotifier import channels, cli, enrich, message, render, retries
 from omvnotifier import config as config_module
+from omvnotifier.render import Rendered
 
 from helpers import (
     LSBLK_DEVICES, MONIT_FS_BODY, MONIT_FS_SUBJECT, make_channel, make_config, raw_channel, write_config,
 )
+
+DAY = 24 * 60 * 60
+RENDERED = Rendered(title="storagecenter: Disk Media is running out of space", text="text", html="<p>html</p>",
+                    severity="warning")
 
 
 def fail_channel(name, error):
@@ -29,8 +35,10 @@ class CliTestCase(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.config_path = Path(self.tmp.name) / "config.json"
         self.message_path = Path(self.tmp.name) / "message.txt"
+        self.queue_path = Path(self.tmp.name) / "queue.sqlite"
         self.env = mock.patch.dict(os.environ, {
             config_module.CONFIG_PATH_ENV: str(self.config_path),
+            retries.QUEUE_PATH_ENV: str(self.queue_path),
             "OMV_NOTIFICATION_SUBJECT": MONIT_FS_SUBJECT,
             "OMV_NOTIFICATION_DATE": "Fri, 04 Sep 2026 10:31:09 +0100",
         })
@@ -137,6 +145,51 @@ class DispatchTest(CliTestCase):
         self.assertIn("ValueError: bad header", err)
         self.assertIn("delivered 'monit-filesystem' event to channel 'B'", err)
 
+    def two_channels(self, **overrides):
+        write_config(self.config_path, channels=[
+            raw_channel(uuid="1", name="A", type="discord", url="https://d/x"),
+            raw_channel(uuid="2", name="B", type="discord", url="https://d/y"),
+        ], **overrides)
+
+    def queued(self):
+        return [(entry.channel, entry.attempts) for entry in retries.Queue(self.queue_path).claim_due(time.time() + DAY)]
+
+    def test_temporary_failure_is_queued_for_a_retry(self):
+        self.two_channels()
+        self.deliver.side_effect = fail_channel("A", channels.TemporaryError("cannot reach d: timed out"))
+        code, _, err = self.dispatch()
+        self.assertEqual(code, 0)
+        self.assertIn("channel 'A' (discord): cannot reach d: timed out, retrying in 5 minutes", err)
+        self.assertIn("delivered 'monit-filesystem' event to channel 'B'", err)
+        self.assertEqual(self.queued(), [("1", 1)])
+
+    def test_permanent_and_unexpected_failures_are_not_retried(self):
+        for error in (channels.DeliveryError("HTTP 404 from d: unknown webhook"), ValueError("bad header")):
+            with self.subTest(error=error):
+                self.two_channels()
+                self.deliver.side_effect = fail_channel("A", error)
+                code, _, err = self.dispatch()
+                self.assertEqual(code, 0)
+                self.assertNotIn("retrying", err)
+                self.assertEqual(self.queued(), [])
+
+    def test_without_retries_nothing_is_queued(self):
+        self.two_channels(retry=False)
+        self.deliver.side_effect = fail_channel("A", channels.TemporaryError("cannot reach d: timed out"))
+        code, _, err = self.dispatch()
+        self.assertEqual(code, 0)
+        self.assertIn("channel 'A' (discord): cannot reach d: timed out\n", err)
+        self.assertFalse(self.queue_path.exists())
+
+    def test_unusable_queue_still_delivers(self):
+        write_config(self.config_path)
+        missing = Path(self.tmp.name) / "missing" / "queue.sqlite"
+        with mock.patch.dict(os.environ, {retries.QUEUE_PATH_ENV: str(missing)}):
+            code, _, err = self.dispatch()
+        self.assertEqual(code, 0)
+        self.assertIn("missing/queue.sqlite: unable to open database file, sending without retries", err)
+        self.assertIn("delivered 'monit-filesystem' event to channel 'Discord'", err)
+
     def test_ignores_own_email_copy(self):
         write_config(self.config_path)
         body = "--===============1==\nContent-Type: text/plain; charset=\"utf-8\"\n" \
@@ -177,6 +230,90 @@ class DispatchTest(CliTestCase):
         self.assertEqual(code, 0)
         self.deliver.assert_called_once()
         self.assertIn("block device lookup failed", err)
+
+
+class RetryCommandTest(CliTestCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(os, "geteuid", return_value=1000)
+        self.geteuid = patcher.start()
+        self.addCleanup(patcher.stop)
+        self.queue = retries.Queue(self.queue_path)
+        write_config(self.config_path, channels=[raw_channel(uuid="1", name="A", type="discord", url="https://d/x")])
+
+    def failed_earlier(self, channel="1", attempts=1):
+        created = time.time() - 600
+        entry = self.queue.add([channel], "monit-filesystem", RENDERED, created)[channel]
+        self.queue.reschedule(entry.id, attempts, created)
+
+    def remaining(self):
+        return [entry.attempts for entry in self.queue.claim_due(time.time() + DAY)]
+
+    def test_sends_due_deliveries_with_the_time_of_the_event(self):
+        self.failed_earlier()
+        code, _, err = self.run_cli("retry")
+        self.assertEqual(code, 0)
+        channel, rendered, _ = self.deliver.call_args.args
+        self.assertEqual(channel.name, "A")
+        self.assertRegex(rendered.title, r"^storagecenter: Disk Media is running out of space \(from [^)]*\d\d:\d\d\)$")
+        self.assertEqual((rendered.text, rendered.html), (RENDERED.text, RENDERED.html))
+        self.assertIn("delivered 'monit-filesystem' event to channel 'A' on attempt 2", err)
+        self.assertEqual(self.remaining(), [])
+
+    def test_another_temporary_failure_waits_longer(self):
+        self.failed_earlier()
+        self.deliver.side_effect = channels.TemporaryError("cannot reach d: timed out")
+        code, _, err = self.run_cli("retry")
+        self.assertEqual(code, 0)
+        self.assertIn("channel 'A' (discord): cannot reach d: timed out, retrying in 15 minutes", err)
+        self.assertEqual(self.remaining(), [2])
+
+    def test_gives_up_after_the_last_retry(self):
+        self.failed_earlier(attempts=len(retries.DELAYS))
+        self.deliver.side_effect = channels.TemporaryError("cannot reach d: timed out")
+        code, _, err = self.run_cli("retry")
+        self.assertEqual(code, 0)
+        self.assertIn("channel 'A' (discord): cannot reach d: timed out, gave up after 6 attempts", err)
+        self.assertEqual(self.remaining(), [])
+
+    def test_drops_deliveries_for_a_removed_or_disabled_channel(self):
+        write_config(self.config_path, channels=[raw_channel(uuid="1", name="A", enable=False)])
+        self.failed_earlier("1")
+        self.failed_earlier("9")
+        code, _, err = self.run_cli("retry")
+        self.assertEqual(code, 0)
+        self.deliver.assert_not_called()
+        self.assertEqual(err.count("dropped a queued 'monit-filesystem' event, its channel was removed or disabled"), 2)
+        self.assertEqual(self.remaining(), [])
+
+    def test_leaves_deliveries_that_are_not_due(self):
+        self.queue.add(["1"], "monit-filesystem", RENDERED, time.time())["1"].postpone(time.time())
+        code, _, _ = self.run_cli("retry")
+        self.assertEqual(code, 0)
+        self.deliver.assert_not_called()
+        self.assertEqual(self.remaining(), [1])
+
+    def test_turning_retries_off_drops_the_queue(self):
+        self.failed_earlier()
+        write_config(self.config_path, retry=False)
+        code, _, err = self.run_cli("retry")
+        self.assertEqual(code, 0)
+        self.deliver.assert_not_called()
+        self.assertIn("dropped 1 queued deliveries", err)
+        self.assertEqual(self.remaining(), [])
+
+    def test_nothing_queued(self):
+        self.assertEqual(self.run_cli("retry"), (0, "", ""))
+        self.assertFalse(self.queue_path.exists())
+
+    def test_refuses_to_run_as_root(self):
+        self.failed_earlier()
+        self.geteuid.return_value = 0
+        code, _, err = self.run_cli("retry")
+        self.assertEqual(code, 1)
+        self.assertIn("systemctl start openmediavault-notifier-retry.service", err)
+        self.deliver.assert_not_called()
+        self.assertEqual(self.remaining(), [1])
 
 
 class TestCommandTest(CliTestCase):

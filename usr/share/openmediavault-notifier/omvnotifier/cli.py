@@ -5,20 +5,23 @@ import logging.handlers
 import os
 import re
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import channels, enrich, message, render
+from . import channels, enrich, message, render, retries
 from . import config as config_module
 
 LOG = logging.getLogger("omv-notifier")
 SYSLOG_SOCKET = "/dev/log"
+RETRY_SERVICE = "openmediavault-notifier-retry.service"
+RETRY_WORKERS = 8
 _OWN_MESSAGE = re.compile(r"\A--={15}\d+==\n(?:[^\n]+\n)*?X-OMV-Notifier: 1\n")
 
 
 def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    setup_logging(to_stderr=args.command != "dispatch")
+    setup_logging(to_stderr=args.command not in ("dispatch", "retry"))
     try:
         return args.func(args)
     except Exception:  # noqa: BLE001 - last line of defence, must never break mail delivery
@@ -42,6 +45,9 @@ def build_parser() -> argparse.ArgumentParser:
     test = subparsers.add_parser("test", help="Send a test notification to a channel.")
     test.add_argument("uuid")
     test.set_defaults(func=cmd_test)
+
+    retry = subparsers.add_parser("retry", help="Send the failed deliveries that are due again.")
+    retry.set_defaults(func=cmd_retry)
 
     events = subparsers.add_parser("events", help="Print the known event classes as JSON.")
     events.set_defaults(func=cmd_events)
@@ -99,20 +105,110 @@ def cmd_dispatch(args) -> int:
         return 0
     notification = enriched(notification, config)
     rendered = render.render(notification, config)
+    pending = enqueue(config, targets, notification.event, rendered)
     with ThreadPoolExecutor(max_workers=len(targets)) as pool:
-        list(pool.map(lambda channel: deliver_to(channel, notification.event, rendered, config), targets))
+        list(pool.map(
+            lambda channel: deliver_to(channel, notification.event, rendered, config, pending.get(channel.uuid)),
+            targets,
+        ))
     return 0
 
 
-def deliver_to(channel, event, rendered, config) -> None:
+def enqueue(config, targets, event, rendered) -> dict:
+    if not config.retry:
+        return {}
+    try:
+        queue = retries.Queue(retries.queue_path())
+        return queue.add([channel.uuid for channel in targets], event, rendered, time.time())
+    except retries.QueueError as exc:
+        LOG.error("%s, sending without retries", exc)
+        return {}
+
+
+def deliver_to(channel, event, rendered, config, pending=None) -> None:
     try:
         channels.deliver(channel, rendered, config)
     except channels.DeliveryError as exc:
-        LOG.error("channel '%s' (%s): %s", channel.name, channel.type, exc)
+        failed(channel, exc, pending)
     except Exception:  # noqa: BLE001 - one broken channel must not keep the alert from the others
         LOG.exception("channel '%s' (%s): unexpected error", channel.name, channel.type)
+        forget(pending)
     else:
-        LOG.info("delivered '%s' event to channel '%s'", event, channel.name)
+        attempt = f" on attempt {pending.attempts + 1}" if pending and pending.attempts else ""
+        LOG.info("delivered '%s' event to channel '%s'%s", event, channel.name, attempt)
+        forget(pending)
+
+
+def failed(channel, exc, pending) -> None:
+    reason = f"channel '{channel.name}' ({channel.type}): {exc}"
+    if pending is None or not isinstance(exc, channels.TemporaryError):
+        LOG.error("%s", reason)
+        forget(pending)
+        return
+    try:
+        delay = pending.postpone(time.time())
+    except retries.QueueError as queue_error:
+        LOG.error("%s, cannot queue a retry: %s", reason, queue_error)
+        return
+    if delay is None:
+        LOG.error("%s, gave up after %d attempts", reason, pending.attempts + 1)
+    else:
+        LOG.warning("%s, retrying in %s", reason, duration(delay))
+
+
+def forget(pending) -> None:
+    if pending is None:
+        return
+    try:
+        pending.done()
+    except retries.QueueError as exc:
+        LOG.error("%s, this delivery may be sent again", exc)
+
+
+def duration(seconds: int) -> str:
+    if seconds < 3600:
+        return f"{seconds // 60} minutes"
+    hours = seconds // 3600
+    return "1 hour" if hours == 1 else f"{hours} hours"
+
+
+def cmd_retry(args) -> int:
+    if os.geteuid() == 0:
+        print(f"omv-notifier retry must run as openmediavault-notify, use 'systemctl start {RETRY_SERVICE}'",
+              file=sys.stderr)
+        return 1
+    try:
+        config = config_module.load()
+    except config_module.ConfigError as exc:
+        LOG.error("%s", exc)
+        return 1
+    queue = retries.Queue(retries.queue_path())
+    if not queue.path.exists():
+        return 0
+    try:
+        if not (config.enable and config.retry):
+            dropped = queue.clear()
+            if dropped:
+                LOG.info("notifications or retries are turned off, dropped %d queued deliveries", dropped)
+            return 0
+        due = queue.claim_due(time.time())
+    except retries.QueueError as exc:
+        LOG.error("%s", exc)
+        return 1
+    if due:
+        with ThreadPoolExecutor(max_workers=min(len(due), RETRY_WORKERS)) as pool:
+            list(pool.map(lambda pending: send_again(pending, config), due))
+    return 0
+
+
+def send_again(pending, config) -> None:
+    channel = config.channel(pending.channel)
+    if channel is None or not channel.enable:
+        LOG.info("dropped a queued '%s' event, its channel was removed or disabled", pending.event)
+        forget(pending)
+        return
+    rendered = render.with_event_time(pending.rendered, pending.created, time.time())
+    deliver_to(channel, pending.event, rendered, config, pending)
 
 
 def cmd_test(args) -> int:

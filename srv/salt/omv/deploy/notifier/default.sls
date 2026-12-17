@@ -50,6 +50,7 @@
   'version': 1,
   'enable': settings.enable | to_bool,
   'replaceemail': settings.replaceemail | to_bool,
+  'retry': settings.retry | to_bool,
   'uiurl': settings.uiurl,
   'hostname': dns.hostname,
   'domainname': dns.domainname,
@@ -86,6 +87,13 @@ configure_notifier_config:
     - show_changes: False
     - require:
       - file: create_notifier_config_dir
+
+create_notifier_state_dir:
+  file.directory:
+    - name: /var/lib/openmediavault-notifier
+    - user: openmediavault-notify
+    - group: openmediavault-notify
+    - mode: '0700'
 
 {% set transport_lines = ['# Managed by openmediavault-notifier.'] %}
 {% if settings.enable | to_bool and settings.replaceemail | to_bool %}

@@ -1,6 +1,7 @@
 import html
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 
 from .config import Config
 from .message import Notification
@@ -47,6 +48,13 @@ def render(notification: Notification, config: Config) -> Rendered:
         html=_html(headline, facts, notification, config),
         severity=notification.severity,
     )
+
+
+def with_event_time(rendered: Rendered, event_time: float, now: float) -> Rendered:
+    event = datetime.fromtimestamp(event_time)
+    same_day = event.date() == datetime.fromtimestamp(now).date()
+    when = event.strftime("%H:%M" if same_day else "%d %b %H:%M")
+    return replace(rendered, title=f"{rendered.title} (from {when})")
 
 
 def body_excerpt(body: str, max_lines: int = MAX_BODY_LINES) -> str:

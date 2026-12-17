@@ -14,7 +14,7 @@ case "$1" in
 		remove_action
 		echo "Cleaning up configuration database ..."
 		omv_config_delete "/config/services/notifier"
-		rm -rf /etc/openmediavault-notifier
+		rm -rf /etc/openmediavault-notifier /var/lib/openmediavault-notifier
 		if ! postconf -h transport_maps | grep -q "/etc/postfix/notifier_transport"; then
 			rm -f /etc/postfix/notifier_transport /etc/postfix/notifier_transport.db
 		fi
@@ -32,5 +32,7 @@ case "$1" in
 		exit 1
 	;;
 esac
+
+#DEBHELPER#
 
 exit 0
