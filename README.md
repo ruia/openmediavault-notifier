@@ -112,7 +112,8 @@ installs one that runs `omv-notifier dispatch`, which:
 3. enriches file system and disk events with `lsblk` output and the shared
    folder configuration
 4. renders a title, plain text and HTML body
-5. delivers to every enabled channel whose event filter matches
+5. delivers to every enabled channel whose event filter matches, all at the
+   same time, so a slow channel doesn't hold up the others
 
 The sink runs as the unprivileged `openmediavault-notify` user, uses short
 network timeouts and always exits 0 so mail delivery is never affected.

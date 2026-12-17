@@ -5,6 +5,7 @@ import logging.handlers
 import os
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 from . import channels, enrich, message, render
 from . import config as config_module
@@ -98,16 +99,20 @@ def cmd_dispatch(args) -> int:
         return 0
     notification = enriched(notification, config)
     rendered = render.render(notification, config)
-    for channel in targets:
-        try:
-            channels.deliver(channel, rendered, config)
-        except channels.DeliveryError as exc:
-            LOG.error("channel '%s' (%s): %s", channel.name, channel.type, exc)
-        except Exception:  # noqa: BLE001 - one broken channel must not keep the alert from the others
-            LOG.exception("channel '%s' (%s): unexpected error", channel.name, channel.type)
-        else:
-            LOG.info("delivered '%s' event to channel '%s'", notification.event, channel.name)
+    with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+        list(pool.map(lambda channel: deliver_to(channel, notification.event, rendered, config), targets))
     return 0
+
+
+def deliver_to(channel, event, rendered, config) -> None:
+    try:
+        channels.deliver(channel, rendered, config)
+    except channels.DeliveryError as exc:
+        LOG.error("channel '%s' (%s): %s", channel.name, channel.type, exc)
+    except Exception:  # noqa: BLE001 - one broken channel must not keep the alert from the others
+        LOG.exception("channel '%s' (%s): unexpected error", channel.name, channel.type)
+    else:
+        LOG.info("delivered '%s' event to channel '%s'", event, channel.name)
 
 
 def cmd_test(args) -> int:
