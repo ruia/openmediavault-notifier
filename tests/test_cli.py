@@ -2,6 +2,7 @@ import io
 import json
 import os
 import tempfile
+import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -13,6 +14,13 @@ from omvnotifier import config as config_module
 from helpers import (
     LSBLK_DEVICES, MONIT_FS_BODY, MONIT_FS_SUBJECT, make_channel, make_config, raw_channel, write_config,
 )
+
+
+def fail_channel(name, error):
+    def deliver(channel, rendered, config):
+        if channel.name == name:
+            raise error
+    return deliver
 
 
 class CliTestCase(unittest.TestCase):
@@ -67,11 +75,23 @@ class DispatchTest(CliTestCase):
             raw_channel(uuid="1", name="A", type="discord", url="https://d/x"),
             raw_channel(uuid="2", name="B", type="discord", url="https://d/y"),
         ])
-        self.deliver.side_effect = [channels.DeliveryError("boom"), None]
+        self.deliver.side_effect = fail_channel("A", channels.DeliveryError("boom"))
         code, _, err = self.dispatch()
         self.assertEqual(code, 0)
         self.assertEqual(self.deliver.call_count, 2)
         self.assertIn("channel 'A' (discord): boom", err)
+
+    def test_delivers_to_channels_at_the_same_time(self):
+        write_config(self.config_path, channels=[
+            raw_channel(uuid="1", name="A", type="discord", url="https://d/x"),
+            raw_channel(uuid="2", name="B", type="discord", url="https://d/y"),
+        ])
+        both_started = threading.Barrier(2, timeout=2)
+        self.deliver.side_effect = lambda channel, rendered, config: both_started.wait()
+        code, _, err = self.dispatch()
+        self.assertEqual(code, 0)
+        self.assertIn("delivered 'monit-filesystem' event to channel 'A'", err)
+        self.assertIn("delivered 'monit-filesystem' event to channel 'B'", err)
 
     def test_no_matching_channel(self):
         write_config(self.config_path, channels=[raw_channel(events="smart")])
@@ -109,7 +129,7 @@ class DispatchTest(CliTestCase):
             raw_channel(uuid="1", name="A", type="discord", url="https://d/x"),
             raw_channel(uuid="2", name="B", type="discord", url="https://d/y"),
         ])
-        self.deliver.side_effect = [ValueError("bad header"), None]
+        self.deliver.side_effect = fail_channel("A", ValueError("bad header"))
         code, _, err = self.dispatch()
         self.assertEqual(code, 0)
         self.assertEqual(self.deliver.call_count, 2)
