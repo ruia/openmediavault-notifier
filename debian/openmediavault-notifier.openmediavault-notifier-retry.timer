@@ -1,0 +1,8 @@
+[Unit]
+Description=Retry failed openmediavault-notifier deliveries every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+
+[Install]
+WantedBy=timers.target

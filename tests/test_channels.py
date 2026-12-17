@@ -1,6 +1,7 @@
 import io
 import json
 import smtplib
+import ssl
 import unittest
 import urllib.error
 from unittest import mock
@@ -127,6 +128,37 @@ class HttpChannelTest(unittest.TestCase):
         with self.assertRaisesRegex(channels.DeliveryError, "failed: timed out"):
             channels.deliver(make_channel(type="discord", url="https://discord.com/x"), rendered(), self.config)
 
+    def test_server_errors_and_rate_limits_are_temporary(self):
+        for code in (408, 429, 500, 503):
+            with self.subTest(code=code):
+                self.urlopen.side_effect = urllib.error.HTTPError(
+                    "https://discord.com/x", code, "reason", {}, io.BytesIO(b""))
+                with self.assertRaises(channels.TemporaryError):
+                    channels.deliver(make_channel(type="discord", url="https://discord.com/x"), rendered(), self.config)
+
+    def test_other_http_errors_are_permanent(self):
+        for code in (400, 401, 403, 404):
+            with self.subTest(code=code):
+                self.urlopen.side_effect = urllib.error.HTTPError(
+                    "https://discord.com/x", code, "reason", {}, io.BytesIO(b""))
+                with self.assertRaises(channels.DeliveryError) as ctx:
+                    channels.deliver(make_channel(type="discord", url="https://discord.com/x"), rendered(), self.config)
+                self.assertNotIsInstance(ctx.exception, channels.TemporaryError)
+
+    def test_certificate_failure_is_permanent(self):
+        self.urlopen.side_effect = urllib.error.URLError(ssl.SSLCertVerificationError("certificate verify failed"))
+        with self.assertRaises(channels.DeliveryError) as ctx:
+            channels.deliver(make_channel(type="discord", url="https://discord.com/x"), rendered(), self.config)
+        self.assertNotIsInstance(ctx.exception, channels.TemporaryError)
+
+    def test_unreachable_host_and_timeout_are_temporary(self):
+        for error in (urllib.error.URLError("Name or service not known"), TimeoutError("timed out"),
+                      ConnectionResetError(104, "Connection reset by peer")):
+            with self.subTest(error=error):
+                self.urlopen.side_effect = error
+                with self.assertRaises(channels.TemporaryError):
+                    channels.deliver(make_channel(type="discord", url="https://discord.com/x"), rendered(), self.config)
+
     def test_long_text_is_clipped(self):
         long_rendered = Rendered(title="t", text="x" * 10000, html="", severity="info")
         channels.deliver(make_channel(type="discord", url="https://discord.com/x"), long_rendered, self.config)
@@ -165,6 +197,12 @@ class FakeSmtp:
 class FailingSmtp(FakeSmtp):
     def send_message(self, message, from_addr=None, to_addrs=None):
         raise smtplib.SMTPRecipientsRefused({to_addrs[0]: (550, b"no")})
+
+
+def smtp_failing_with(error, at="send_message"):
+    def fail(self, *args, **kwargs):
+        raise error
+    return type("SmtpFailingWith", (FakeSmtp,), {at: fail})
 
 
 class EmailChannelTest(unittest.TestCase):
@@ -249,6 +287,36 @@ class EmailChannelTest(unittest.TestCase):
         with mock.patch.object(channels, "_smtp", FailingSmtp):
             with self.assertRaisesRegex(channels.DeliveryError, "SMTP delivery via smtp.gmail.com:587 failed"):
                 channels.deliver(make_channel(type="email"), rendered(), self.config())
+
+    def test_temporary_smtp_failures(self):
+        for error in (
+            smtplib.SMTPRecipientsRefused({"admin@example.org": (450, b"mailbox busy")}),
+            smtplib.SMTPDataError(451, b"try again later"),
+            smtplib.SMTPServerDisconnected("Connection unexpectedly closed"),
+            TimeoutError("timed out"),
+        ):
+            with self.subTest(error=error), mock.patch.object(channels, "_smtp", smtp_failing_with(error)):
+                with self.assertRaises(channels.TemporaryError):
+                    channels.deliver(make_channel(type="email"), rendered(), self.config())
+
+    def test_refused_connection_is_temporary(self):
+        refused = mock.Mock(side_effect=ConnectionRefusedError(111, "Connection refused"))
+        with mock.patch.object(channels, "_smtp", refused):
+            with self.assertRaises(channels.TemporaryError):
+                channels.deliver(make_channel(type="email"), rendered(), self.config())
+
+    def test_permanent_smtp_failures(self):
+        for error, at in (
+            (smtplib.SMTPRecipientsRefused({"admin@example.org": (550, b"no such user")}), "send_message"),
+            (smtplib.SMTPSenderRefused(553, b"sender rejected", "smtp.storagecenter@gmail.com"), "send_message"),
+            (smtplib.SMTPAuthenticationError(535, b"bad credentials"), "login"),
+            (smtplib.SMTPNotSupportedError("STARTTLS extension not supported by server."), "starttls"),
+            (ssl.SSLCertVerificationError("certificate verify failed"), "starttls"),
+        ):
+            with self.subTest(error=error), mock.patch.object(channels, "_smtp", smtp_failing_with(error, at)):
+                with self.assertRaises(channels.DeliveryError) as ctx:
+                    channels.deliver(make_channel(type="email"), rendered(), self.config())
+                self.assertNotIsInstance(ctx.exception, channels.TemporaryError)
 
 
 class DispatchTest(unittest.TestCase):

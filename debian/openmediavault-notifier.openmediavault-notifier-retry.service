@@ -1,0 +1,9 @@
+[Unit]
+Description=Retry failed openmediavault-notifier deliveries
+ConditionPathExists=/var/lib/openmediavault-notifier/queue.sqlite
+
+[Service]
+Type=oneshot
+User=openmediavault-notify
+Group=openmediavault-notify
+ExecStart=/usr/sbin/omv-notifier retry

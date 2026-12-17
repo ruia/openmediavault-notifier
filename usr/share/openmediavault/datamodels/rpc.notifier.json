@@ -12,6 +12,10 @@
 				"type": "boolean",
 				"required": true
 			},
+			"retry": {
+				"type": "boolean",
+				"required": true
+			},
 			"uiurl": {
 				"type": "string",
 				"required": true

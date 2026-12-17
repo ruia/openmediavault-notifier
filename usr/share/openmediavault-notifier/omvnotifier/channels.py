@@ -23,6 +23,7 @@ DISCORD_TEXT_LIMIT = 4096
 SLACK_TEXT_LIMIT = 3000
 TELEGRAM_TEXT_LIMIT = 4096
 NTFY_TEXT_LIMIT = 4000
+RETRY_HTTP_STATUS = (408, 429)
 
 _urlopen = urllib.request.urlopen
 _smtp = smtplib.SMTP
@@ -30,6 +31,10 @@ _smtp_ssl = smtplib.SMTP_SSL
 
 
 class DeliveryError(RuntimeError):
+    pass
+
+
+class TemporaryError(DeliveryError):
     pass
 
 
@@ -121,9 +126,18 @@ def _email(channel: Channel, rendered: Rendered, config: Config) -> None:
                 smtp.login(settings.username, settings.password)
             smtp.send_message(message, from_addr=envelope_sender, to_addrs=list(recipients))
     except (smtplib.SMTPException, OSError) as exc:
-        raise DeliveryError(
-            f"SMTP delivery via {settings.server}:{settings.port} failed: {exc}"
-        ) from exc
+        error = TemporaryError if _temporary_smtp_failure(exc) else DeliveryError
+        raise error(f"SMTP delivery via {settings.server}:{settings.port} failed: {exc}") from exc
+
+
+def _temporary_smtp_failure(exc) -> bool:
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return all(400 <= code < 500 for code, _ in exc.recipients.values())
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return 400 <= exc.smtp_code < 500
+    if isinstance(exc, smtplib.SMTPServerDisconnected):
+        return True
+    return not isinstance(exc, (smtplib.SMTPException, ssl.SSLCertVerificationError))
 
 
 def email_recipients(channel: Channel, settings: EmailSettings) -> tuple:
@@ -165,11 +179,13 @@ def post_json(url: str, payload: dict, headers=None) -> bytes:
             return response.read()
     except urllib.error.HTTPError as exc:
         detail = exc.read(200).decode("utf-8", errors="replace").strip()
-        raise DeliveryError(f"HTTP {exc.code} from {host}: {detail or exc.reason}") from exc
+        error = TemporaryError if exc.code in RETRY_HTTP_STATUS or exc.code >= 500 else DeliveryError
+        raise error(f"HTTP {exc.code} from {host}: {detail or exc.reason}") from exc
     except urllib.error.URLError as exc:
-        raise DeliveryError(f"cannot reach {host}: {exc.reason}") from exc
+        error = DeliveryError if isinstance(exc.reason, ssl.SSLCertVerificationError) else TemporaryError
+        raise error(f"cannot reach {host}: {exc.reason}") from exc
     except (OSError, TimeoutError) as exc:
-        raise DeliveryError(f"request to {host} failed: {exc}") from exc
+        raise TemporaryError(f"request to {host} failed: {exc}") from exc
 
 
 def sender_name(channel: Channel, config: Config) -> str:

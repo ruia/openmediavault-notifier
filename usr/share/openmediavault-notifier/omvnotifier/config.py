@@ -78,6 +78,7 @@ class SharedFolder:
 class Config:
     enable: bool
     replaceemail: bool
+    retry: bool
     uiurl: str
     hostname: str
     domainname: str
@@ -121,6 +122,7 @@ def parse(raw) -> Config:
     return Config(
         enable=_bool(raw, "enable"),
         replaceemail=_bool(raw, "replaceemail"),
+        retry=_optional_bool(raw, "retry", True),
         uiurl=_str(raw, "uiurl"),
         hostname=_str(raw, "hostname"),
         domainname=_str(raw, "domainname"),
@@ -234,3 +236,7 @@ def _bool(obj, key) -> bool:
         if lowered in ("0", "false", "no", "off", ""):
             return False
     raise ConfigError(f"configuration key '{key}' must be a boolean")
+
+
+def _optional_bool(obj, key, default) -> bool:
+    return _bool(obj, key) if key in obj else default
