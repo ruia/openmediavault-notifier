@@ -27,6 +27,17 @@ class ParseTest(unittest.TestCase):
         self.assertFalse(config.replaceemail)
         self.assertTrue(config.channels[0].skiprecovery)
 
+    def test_retry_defaults_to_on_for_a_configuration_from_8_1_0(self):
+        raw = raw_config()
+        self.assertNotIn("retry", raw)
+        self.assertTrue(config_module.parse(raw).retry)
+
+    def test_retry_can_be_turned_off(self):
+        self.assertFalse(make_config(retry=False).retry)
+        self.assertFalse(make_config(retry="0").retry)
+        with self.assertRaisesRegex(config_module.ConfigError, "'retry' must be a boolean"):
+            make_config(retry="sometimes")
+
     def test_missing_key_is_reported_by_name(self):
         raw = raw_config()
         del raw["hostname"]

@@ -20,6 +20,11 @@ data:
         label: _("Replace openmediavault emails")
         hint: _("Discard the emails openmediavault sends to the primary and secondary addresses of the notification settings, so these notifications are delivered only by the channels configured here. Mail to other addresses, for example to users, is still delivered. Add an 'Email' channel to keep receiving improved emails. Requires an external SMTP server in the notification settings.")
         value: false
+      - type: checkbox
+        name: retry
+        label: _("Retry failed deliveries")
+        hint: _("When a channel can't be reached, try again up to five times within 24 hours. A message sent late says when the event happened.")
+        value: true
       - type: textInput
         name: uiurl
         label: _("Web interface URL")

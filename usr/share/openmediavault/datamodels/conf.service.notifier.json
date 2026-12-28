@@ -15,6 +15,10 @@
 			"type": "boolean",
 			"default": false
 		},
+		"retry": {
+			"type": "boolean",
+			"default": true
+		},
 		"uiurl": {
 			"type": "string",
 			"default": ""

@@ -30,6 +30,7 @@ Details: space usage test succeeded [current space usage = 92.4%]
 - Per channel: enable, event filter, skip recovery events, sender name.
 - Disk and share enrichment for file system and S.M.A.R.T. events.
 - Optional replacement of the stock openmediavault emails.
+- Retries for channels that can't be reached, up to five times within a day.
 - Test button per channel.
 - Python standard library only at runtime, no third-party modules. The
   optional Telegram MTProxy connection is the one exception, it uses a
@@ -153,6 +154,10 @@ The plugin masks these values in the helper's error message.
   example to users, is still delivered. Keep an Email channel to receive the
   improved emails. Requires an external SMTP server in the notification
   settings, mails sent through a local Postfix would be discarded too.
+- Retry failed deliveries: on by default. When a channel can't be reached,
+  the delivery is tried again up to five times within 24 hours, see
+  [Retries](#retries). Turned off, each channel gets a single attempt and a
+  failure is only logged.
 - Web interface URL: optional link added to notifications.
 
 ## How it works
@@ -167,10 +172,31 @@ installs one that runs `omv-notifier dispatch`, which:
 3. enriches file system and disk events with `lsblk` output and the shared
    folder configuration
 4. renders a title, plain text and HTML body
-5. delivers to every enabled channel whose event filter matches
+5. delivers to every enabled channel whose event filter matches, all at the
+   same time, so a slow channel doesn't hold up the others
 
 The sink runs as the unprivileged `openmediavault-notify` user, uses short
 network timeouts and always exits 0 so mail delivery is never affected.
+
+### Retries
+
+With "Retry failed deliveries" on, dispatch writes each delivery to the queue
+`/var/lib/openmediavault-notifier/queue.sqlite` before sending it, and
+removes it once the channel accepted the message. If a channel can't be
+reached (a timeout, a refused connection, HTTP 408, 429 or 5xx, an SMTP 4xx
+reply), the delivery stays queued. The timer
+`openmediavault-notifier-retry.timer` checks the queue every 5 minutes and
+tries again 5 minutes, 15 minutes, 1 hour, 4 hours and 12 hours after the
+previous attempt, then logs that it gave up. A message sent late has the
+time of the event in its title, for example `(from 03:00)`.
+
+- Errors that won't fix themselves, such as a wrong token, a deleted chat or
+  a rejected address, are logged once and not retried.
+- Each retry uses the current channel settings. Deleting or disabling a
+  channel drops its queued deliveries, turning retries off drops the queue.
+- If a channel accepted a message but the answer was lost, the retry can
+  deliver it a second time.
+- The test button always makes a single attempt.
 
 ## Troubleshooting
 
@@ -181,6 +207,12 @@ omv-notifier events                       # known event classes
 ```
 
 Channel uuids are in the datatable row (edit URL).
+
+Retries are logged to the same journal. To send the deliveries that are due
+without waiting for the timer, run
+`systemctl start openmediavault-notifier-retry.service`. It runs as
+`openmediavault-notify`. `omv-notifier retry` refuses to run as root, because
+the files it would create would lock the notification user out of the queue.
 
 ## Development
 

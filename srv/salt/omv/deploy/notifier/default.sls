@@ -54,6 +54,7 @@
   'version': 1,
   'enable': settings.enable | to_bool,
   'replaceemail': settings.replaceemail | to_bool,
+  'retry': settings.retry | to_bool,
   'uiurl': settings.uiurl,
   'hostname': dns.hostname,
   'domainname': dns.domainname,
@@ -101,7 +102,7 @@ create_notifier_mtproxy_lock:
     - require:
       - file: create_notifier_config_dir
 
-create_notifier_session_dir:
+create_notifier_state_dir:
   file.directory:
     - name: /var/lib/openmediavault-notifier
     - user: openmediavault-notify
@@ -116,7 +117,7 @@ prune_notifier_mtproxy_sessions:
     - runas: openmediavault-notify
     - require:
       - file: configure_notifier_config
-      - file: create_notifier_session_dir
+      - file: create_notifier_state_dir
 
 {% set transport_lines = ['# Managed by openmediavault-notifier.'] %}
 {% if settings.enable | to_bool and settings.replaceemail | to_bool %}

@@ -94,6 +94,7 @@ class Notifier extends \OMV\Rpc\ServiceAbstract
         $object->setFlatAssoc([
             "enable" => $params['enable'],
             "replaceemail" => $params['replaceemail'],
+            "retry" => $params['retry'],
             "uiurl" => $params['uiurl'],
         ]);
         $db->set($object);

@@ -1,7 +1,11 @@
+import os
+import time
 import unittest
+from datetime import datetime, timezone
+from unittest import mock
 
 from omvnotifier.message import Notification, classify
-from omvnotifier.render import MAX_BODY_LINES, body_excerpt, render
+from omvnotifier.render import MAX_BODY_LINES, Rendered, body_excerpt, render, with_event_time
 
 from helpers import MONIT_FS_BODY, MONIT_FS_SUBJECT, make_config
 
@@ -107,3 +111,26 @@ class BodyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EventTimeTest(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(time.tzset)
+        patcher = mock.patch.dict(os.environ, {"TZ": "UTC"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        time.tzset()
+        self.rendered = Rendered(title="nas: Disk Media is running out of space", text="text", html="<p>html</p>",
+                                 severity="warning")
+
+    def at(self, *args):
+        return datetime(*args, tzinfo=timezone.utc).timestamp()
+
+    def test_same_day_shows_the_time(self):
+        late = with_event_time(self.rendered, self.at(2026, 12, 17, 3, 0), self.at(2026, 12, 17, 3, 20))
+        self.assertEqual(late.title, "nas: Disk Media is running out of space (from 03:00)")
+        self.assertEqual((late.text, late.html, late.severity), ("text", "<p>html</p>", "warning"))
+
+    def test_earlier_day_shows_the_date(self):
+        late = with_event_time(self.rendered, self.at(2026, 12, 16, 23, 55), self.at(2026, 12, 17, 0, 10))
+        self.assertEqual(late.title, "nas: Disk Media is running out of space (from 16 Dec 23:55)")
