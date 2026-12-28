@@ -91,6 +91,33 @@ configure_notifier_config:
     - require:
       - file: create_notifier_config_dir
 
+create_notifier_mtproxy_lock:
+  file.managed:
+    - name: {{ config_dir }}/mtproxy.lifecycle.lock
+    - user: root
+    - group: openmediavault-notify
+    - mode: '0640'
+    - replace: False
+    - require:
+      - file: create_notifier_config_dir
+
+create_notifier_session_dir:
+  file.directory:
+    - name: /var/lib/openmediavault-notifier
+    - user: openmediavault-notify
+    - group: openmediavault-notify
+    - mode: '0700'
+    - require:
+      - file: create_notifier_mtproxy_lock
+
+prune_notifier_mtproxy_sessions:
+  cmd.run:
+    - name: /usr/sbin/omv-notifier prune-mtproxy-sessions
+    - runas: openmediavault-notify
+    - require:
+      - file: configure_notifier_config
+      - file: create_notifier_session_dir
+
 {% set transport_lines = ['# Managed by openmediavault-notifier.'] %}
 {% if settings.enable | to_bool and settings.replaceemail | to_bool %}
 {% for address in [email.primaryemail, email.secondaryemail] %}

@@ -6,7 +6,7 @@ import os
 import re
 import sys
 
-from . import channels, enrich, message, mtproto, render
+from . import channels, enrich, message, mtproto, mtproxy_sessions, render
 from . import config as config_module
 
 LOG = logging.getLogger("omv-notifier")
@@ -49,6 +49,11 @@ def build_parser() -> argparse.ArgumentParser:
         "check-mtproxy", help="Validate Telegram MTProxy settings given as JSON on stdin."
     )
     check_mtproxy.set_defaults(func=cmd_check_mtproxy)
+
+    prune_mtproxy = subparsers.add_parser(
+        "prune-mtproxy-sessions", help="Remove unused Telegram MTProxy sessions."
+    )
+    prune_mtproxy.set_defaults(func=cmd_prune_mtproxy_sessions)
     return parser
 
 
@@ -150,6 +155,17 @@ def cmd_check_mtproxy(args) -> int:
         mtproto.check(settings["mtproxy"], settings["apiid"], settings["apihash"], settings["chatid"])
     except mtproto.MTProtoError as exc:
         print(exc, file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_prune_mtproxy_sessions(args) -> int:
+    try:
+        mtproxy_sessions.prune(config_module.config_path(), mtproxy_sessions.STATE_DIRECTORY)
+    except mtproxy_sessions.Purging:
+        return 0
+    except (mtproxy_sessions.SessionError, config_module.ConfigError, OSError) as exc:
+        LOG.error("cannot clean MTProxy sessions: %s", exc)
         return 1
     return 0
 
