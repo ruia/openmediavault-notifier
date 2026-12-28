@@ -1,3 +1,4 @@
+import fcntl
 import os
 import shutil
 import subprocess
@@ -37,7 +38,8 @@ class PurgeTest(unittest.TestCase):
         )
         self.stub("dpkg-trigger", "exit 0")
         self.stub("postconf", "echo hash:/etc/postfix/transport")
-        self.stub("flock", 'test ! -f "$POSTRM_TEST_ROOT/lock-busy"')
+        flock = shutil.which("flock")
+        self.stub("flock", f'exec {flock} -n "$1" "$4"')
 
     def stub(self, name, script):
         path = self.bin / name
@@ -63,16 +65,16 @@ class PurgeTest(unittest.TestCase):
 
     def test_running_delivery_postpones_the_purge(self):
         self.lock.touch()
-        busy = self.root / "lock-busy"
-        busy.touch()
+        with self.lock.open("rb") as delivery:
+            fcntl.flock(delivery, fcntl.LOCK_SH)
 
-        result = self.purge()
+            result = self.purge()
 
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("Retry the purge", result.stderr)
-        self.assertTrue((self.state / "queue.sqlite").exists())
-        self.assertFalse((self.root / "deleted").exists())
-        busy.unlink()
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("Retry the purge", result.stderr)
+            self.assertTrue((self.config / "mtproxy.purging").exists())
+            self.assertTrue((self.state / "queue.sqlite").exists())
+            self.assertFalse((self.root / "deleted").exists())
         self.assert_purged(self.purge())
 
     def test_missing_lock_without_sessions_does_not_block_the_purge(self):

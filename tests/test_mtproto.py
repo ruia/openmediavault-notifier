@@ -175,6 +175,13 @@ class DeliverTest(unittest.TestCase):
             with self.assertRaisesRegex(channels.DeliveryError, "runtime .* is not installed"):
                 channels.deliver(mtproxy_channel(), rendered(), self.config)
 
+    def test_runtime_without_permission_is_reported(self):
+        runtime = self.dir / "python3"
+        runtime.touch(mode=0o600)
+        with mock.patch.object(mtproto, "RUNTIME_PYTHON", str(runtime)):
+            with self.assertRaisesRegex(channels.DeliveryError, "runtime .* cannot be started: Permission denied"):
+                channels.deliver(mtproxy_channel(), rendered(), self.config)
+
     def test_slow_helper_is_stopped(self):
         self.write_helper("import time\ntime.sleep(10)\n")
         with mock.patch.object(mtproto, "TIMEOUT", 0.5):

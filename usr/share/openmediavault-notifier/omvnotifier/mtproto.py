@@ -51,6 +51,10 @@ def deliver(channel: Channel, text: str) -> None:
         raise MTProtoError(
             f"the MTProxy runtime {RUNTIME_PYTHON} is not installed, see the plugin README"
         ) from None
+    except PermissionError as exc:
+        raise MTProtoError(
+            f"the MTProxy runtime {RUNTIME_PYTHON} cannot be started: {exc.strerror}, see the plugin README"
+        ) from None
     except subprocess.TimeoutExpired:
         raise TemporaryError(f"MTProxy delivery did not finish within {TIMEOUT} seconds") from None
     if result.returncode != 0:

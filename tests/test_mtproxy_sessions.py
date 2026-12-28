@@ -1,3 +1,4 @@
+import fcntl
 import hashlib
 import shutil
 import tempfile
@@ -83,6 +84,19 @@ class SessionsTest(unittest.TestCase):
                 self.fail("a new session started during purge")
 
         self.assertEqual(list(self.state.iterdir()), [])
+
+    def test_purge_and_deliveries_exclude_each_other(self):
+        write_config(self.config, channels=[
+            raw_channel(type="telegram", transport="mtproxy", token="active", chatid="42"),
+        ])
+        with self.gate.open("rb") as purge:
+            with mtproxy_sessions.open_session(self.config, "active", 42, time.monotonic() + 1, self.state):
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(purge, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(purge, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaises(mtproxy_sessions.Purging):
+                with mtproxy_sessions.open_session(self.config, "active", 42, time.monotonic() + 1, self.state):
+                    self.fail("a new session started during purge")
 
     def test_second_delivery_times_out_while_session_is_in_use(self):
         write_config(self.config, channels=[

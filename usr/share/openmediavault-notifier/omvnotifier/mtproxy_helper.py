@@ -4,6 +4,7 @@ import importlib.resources
 import itertools
 import json
 import os
+import socket
 import sys
 import time
 from pathlib import Path
@@ -31,12 +32,24 @@ class DeliveryTimeout(DeliveryError):
     pass
 
 
+class ProxyUnresolved(DeliveryError):
+    pass
+
+
 class AuthorizationLost(DeliveryError):
     pass
 
 
 def _error(stage, error):
     return f"{stage}: TDLib {error.get('code', '?')}: {error.get('message') or 'request failed'}"
+
+
+# TDLib asks dns.google first and waits 10 seconds for it on networks that block it.
+def _resolve(server, port):
+    try:
+        return socket.getaddrinfo(server, port, type=socket.SOCK_STREAM)[0][4][0]
+    except socket.gaierror as exc:
+        raise ProxyUnresolved(f"proxy: cannot resolve {server}: {exc.strerror}") from None
 
 
 class TDLibError(DeliveryError):
@@ -106,11 +119,12 @@ class Client:
 
     def connect(self, request, directory):
         proxy = request["proxy"]
+        address = _resolve(proxy["server"], proxy["port"])
         key = hashlib.sha256(b"omv-notifier-tdlib:" + request["bot_token"].encode()).digest()
         # Queue offline and proxy settings before TDLib loads a saved session.
         offline = self.begin("setNetworkType", type={"@type": "networkTypeNone"})
         proxy_id = self.begin("addProxy", enable=True, proxy={
-            "@type": "proxy", "server": proxy["server"], "port": proxy["port"],
+            "@type": "proxy", "server": address, "port": proxy["port"],
             "type": {"@type": "proxyTypeMtproto", "secret": proxy["secret"]},
         })
         params = self.begin(
@@ -225,7 +239,8 @@ def main():
             send(request, chat_id, directory, _new_client, deadline, shutdown_deadline)
     except (DeliveryError, mtproto.MTProtoError, mtproxy_sessions.SessionError, config.ConfigError) as exc:
         print(" ".join(str(exc).splitlines()), file=sys.stderr)
-        if isinstance(exc, (DeliveryTimeout, mtproxy_sessions.SessionTimeout)):
+        if isinstance(exc, (DeliveryTimeout, ProxyUnresolved,
+                            mtproxy_sessions.SessionTimeout, mtproxy_sessions.Purging)):
             return os.EX_TEMPFAIL
         if isinstance(exc, TDLibError) and (exc.code in (408, 429) or exc.code in range(500, 600)):
             return os.EX_TEMPFAIL

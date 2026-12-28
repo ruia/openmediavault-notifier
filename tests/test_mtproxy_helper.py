@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import socket
 import syslog
 import tempfile
 import time
@@ -78,19 +79,26 @@ class HelperTest(unittest.TestCase):
         patcher = patch.object(os, "geteuid", return_value=1000)
         self.geteuid = patcher.start()
         self.addCleanup(patcher.stop)
+        patcher = patch.object(socket, "getaddrinfo", return_value=[
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.0.2.7", 443)),
+        ])
+        self.resolve = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def deliver(self, td, *, request=REQUEST):
         with tempfile.TemporaryDirectory() as temp:
             deadline = time.monotonic() + 2
             mtproxy_helper.send(request, int(request["chat_id"]), Path(temp), lambda: td, deadline, deadline + 1)
 
-    def run_helper(self, td, expected, reason, sends, *, lock_wait=2, stale=False, started=True):
+    def run_helper(self, td, expected, reason, sends, *, lock_wait=2, stale=False, purging=False, started=True):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             if stale:
                 (root / ("a" * 64)).mkdir()
             config = root / "config.json"
             config.with_name(mtproxy_sessions.LIFECYCLE_LOCK).touch()
+            if purging:
+                config.with_name(mtproxy_sessions.PURGING).touch()
             write_config(config, channels=[
                 raw_channel(type="telegram", transport="mtproxy", token=REQUEST["bot_token"], chatid=REQUEST["chat_id"]),
             ])
@@ -130,8 +138,57 @@ class HelperTest(unittest.TestCase):
         self.run_helper(FakeTD(), 75, "lock deadline", 0, lock_wait=0)
 
     def test_waits_for_a_delivery_that_is_signing_in(self):
-        self.assertGreaterEqual(mtproxy_helper.LOCK_WAIT, 15)
-        self.assertLess(mtproxy_helper.LOCK_WAIT, mtproxy_helper.mtproto.TIMEOUT - mtproxy_helper.CLOSE_RESERVE)
+        with tempfile.TemporaryDirectory() as temp, patch.object(time, "monotonic", return_value=0) as clock:
+            root = Path(temp)
+            config = root / "config.json"
+            config.with_name(mtproxy_sessions.LIFECYCLE_LOCK).touch()
+            write_config(config, channels=[
+                raw_channel(type="telegram", transport="mtproxy", token=REQUEST["bot_token"], chatid=REQUEST["chat_id"]),
+            ])
+            other = mtproxy_sessions.open_session(config, REQUEST["bot_token"], int(REQUEST["chat_id"]), 1, root)
+            other.__enter__()
+
+            def sleep(seconds):
+                clock.return_value += seconds
+                if clock.return_value >= 14 and not td.calls:
+                    other.__exit__(None, None, None)
+
+            td = FakeTD()
+            with (
+                patch.object(time, "sleep", side_effect=sleep),
+                patch.object(mtproxy_helper.config, "config_path", return_value=config),
+                patch.object(mtproxy_sessions, "prune", partial(mtproxy_sessions.prune, state=root)),
+                patch.object(mtproxy_sessions, "open_session", partial(mtproxy_sessions.open_session, state=root)),
+                patch.object(mtproxy_helper, "_new_client", return_value=td),
+                patch("sys.stdin", io.StringIO(json.dumps(REQUEST))),
+                redirect_stderr(io.StringIO()) as errors,
+            ):
+                self.assertEqual(mtproxy_helper.main(), 0, errors.getvalue())
+
+    def test_interrupted_purge_is_temporary(self):
+        self.run_helper(FakeTD(), 75, "sessions are being removed", 0, purging=True, started=False)
+
+    def test_proxy_hostname_is_resolved_by_the_system(self):
+        td = FakeTD()
+        self.deliver(td)
+        self.resolve.assert_called_once_with("proxy.example", 443, type=socket.SOCK_STREAM)
+        added = next(call for call in td.calls if call["@type"] == "addProxy")
+        self.assertEqual((added["proxy"]["server"], added["proxy"]["port"]), ("192.0.2.7", 443))
+
+    def test_unresolved_proxy_is_temporary(self):
+        self.resolve.side_effect = socket.gaierror(-3, "Temporary failure in name resolution")
+        self.run_helper(FakeTD(), 75, "proxy: cannot resolve proxy.example: Temporary failure in name resolution", 0)
+
+    def test_proxy_is_enabled_before_tdlib_may_connect(self):
+        td = FakeTD()
+        self.deliver(td)
+        setup = [(call["@type"], call.get("enable"), call.get("type", {}).get("@type")) for call in td.calls[:4]]
+        self.assertEqual(setup, [
+            ("setNetworkType", None, "networkTypeNone"),
+            ("addProxy", True, None),
+            ("setTdlibParameters", None, None),
+            ("setNetworkType", None, "networkTypeOther"),
+        ])
 
     def test_refuses_to_run_as_root(self):
         self.geteuid.return_value = 0
@@ -237,6 +294,8 @@ class HelperTest(unittest.TestCase):
             mtproxy_helper.send(REQUEST, int(REQUEST["chat_id"]), Path(temp), lambda: next(clients), deadline, deadline + 1)
 
         self.assertTrue(expired.stopped)
+        self.assertEqual(expired.calls[-1]["@type"], "destroy")
+        self.assertEqual(fresh.calls[-1]["@type"], "close")
         self.assertNotIn("sendMessage", [call["@type"] for call in expired.calls])
         self.assertEqual([call["@type"] for call in fresh.calls].count("sendMessage"), 1)
 

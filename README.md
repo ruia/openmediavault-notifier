@@ -273,8 +273,9 @@ notification user. The helper:
   `"-1001234567890"`), `proxy` (`server`, `port` as a number, `secret` in hex)
   and `text`
 - exits 0 once Telegram confirmed the message
-- exits 75 (`EX_TEMPFAIL`) on a session lock timeout, a delivery deadline
-  or a TDLib timeout, rate limit or server error (408, 429 or 5xx).
+- exits 75 (`EX_TEMPFAIL`) on a session lock timeout, an unfinished purge, a
+  proxy name that cannot be resolved, a delivery deadline or a TDLib
+  timeout, rate limit or server error (408, 429 or 5xx).
   An unreachable proxy can cause the login deadline to expire. The plugin
   retries these deliveries, see [Retries](#retries)
 - exits 1 for other handled failures, including invalid credentials,
