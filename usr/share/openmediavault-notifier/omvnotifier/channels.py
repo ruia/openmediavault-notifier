@@ -86,6 +86,8 @@ def _telegram_botapi(channel: Channel, text: str) -> None:
 def _telegram_mtproxy(channel: Channel, text: str) -> None:
     try:
         mtproto.deliver(channel, text)
+    except mtproto.TemporaryError as exc:
+        raise TemporaryError(str(exc)) from exc
     except mtproto.MTProtoError as exc:
         raise DeliveryError(str(exc)) from exc
 

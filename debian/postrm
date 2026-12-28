@@ -22,8 +22,8 @@ case "$1" in
 				echo "An MTProxy delivery is still running. Retry the purge after it finishes." >&2
 				exit 1
 			fi
-		elif [ -e "${STATE_DIR}" ] && [ -d "${CONFIG_DIR}" ]; then
-			echo "Cannot verify the MTProxy session lock. Session data has been preserved." >&2
+		elif [ -e "${STATE_DIR}/locks" ] && [ -d "${CONFIG_DIR}" ]; then
+			echo "${MT_PROXY_LOCK} is missing, so an MTProxy delivery may still be running. Wait a minute, delete ${STATE_DIR} and purge again." >&2
 			exit 1
 		fi
 		remove_action

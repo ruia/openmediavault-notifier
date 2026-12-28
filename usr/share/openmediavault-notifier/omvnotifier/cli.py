@@ -261,6 +261,10 @@ def cmd_check_mtproxy(args) -> int:
 
 
 def cmd_prune_mtproxy_sessions(args) -> int:
+    if os.geteuid() == 0:
+        print("omv-notifier prune-mtproxy-sessions must run as openmediavault-notify, use"
+              " 'runuser -u openmediavault-notify -- omv-notifier prune-mtproxy-sessions'", file=sys.stderr)
+        return 1
     try:
         mtproxy_sessions.prune(config_module.config_path(), mtproxy_sessions.STATE_DIRECTORY)
     except mtproxy_sessions.Purging:

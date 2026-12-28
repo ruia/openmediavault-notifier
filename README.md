@@ -104,9 +104,16 @@ After saving, apply the pending configuration, then use the test button.
 
 For MTProxy, enter the full numeric chat ID, for example
 `-1001234567890` for a channel. A numeric ID stays valid when a channel
-changes its username and avoids rate-limited username lookups. If an MTProxy channel
-was configured with an `@username`, replace it with the numeric ID, then
-save and apply the configuration. [Telegram API errors](https://core.telegram.org/api/errors)
+changes its username and avoids rate-limited username lookups. If an MTProxy
+channel was configured with an `@username`, replace it with the numeric ID,
+then save and apply the configuration.
+
+To find the ID of a private channel or a supergroup, copy the link of one of
+its messages: for `https://t.me/c/1234567890/42` the chat ID is
+`-1001234567890`, the number after `/c/` with `-100` in front. For any other
+chat, send a message the bot can see, then look for `chat` and `id` in
+`https://api.telegram.org/bot<token>/getUpdates`, opened from a network that
+can reach it.
 
 Saving checks the format of the link, the API ID, the API hash and the chat
 id, not whether they work: use the test button for that. Switching a channel
@@ -131,9 +138,8 @@ Bot sessions persist across deliveries under
 and root. Applying the configuration and starting the helper remove
 unused sessions when their locks are free. Apply reports cleanup errors.
 If deleting an unused session fails during delivery, the helper logs a
-warning and continues with the current notification.
-Purging the plugin waits for
-active helpers to finish, then deletes the sessions and plugin settings.
+warning and continues with the current notification. Purging the plugin waits
+for active helpers to finish, then deletes the sessions and plugin settings.
 
 After upgrading the plugin, rerun the `pip install` command to apply the
 new pins. To remove the runtime, switch configured MTProxy channels to
@@ -142,7 +148,9 @@ Bot API or remove the channels, apply the changes, then remove
 by the administrator.
 
 The bot token, API hash and proxy secret reach the helper on stdin.
-The plugin masks these values in the helper's error message.
+The plugin masks these values in the helper's error message. The proxy cannot
+read the messages or the bot token, it only forwards Telegram's encrypted
+traffic.
 
 ### Settings
 
@@ -184,7 +192,7 @@ With "Retry failed deliveries" on, dispatch writes each delivery to the queue
 `/var/lib/openmediavault-notifier/queue.sqlite` before sending it, and
 removes it once the channel accepted the message. If a channel can't be
 reached (a timeout, a refused connection, HTTP 408, 429 or 5xx, an SMTP 4xx
-reply), the delivery stays queued. The timer
+reply, a temporary MTProxy failure), the delivery stays queued. The timer
 `openmediavault-notifier-retry.timer` checks the queue every 5 minutes and
 tries again 5 minutes, 15 minutes, 1 hour, 4 hours and 12 hours after the
 previous attempt, then logs that it gave up. A message sent late has the
@@ -202,8 +210,10 @@ time of the event in its title, for example `(from 03:00)`.
 
 ```
 journalctl -t omv-notifier -n 50          # delivery log
-omv-notifier test <channel uuid>          # same as the test button
 omv-notifier events                       # known event classes
+
+# same as the test button
+runuser -u openmediavault-notify -- omv-notifier test <channel uuid>
 ```
 
 Channel uuids are in the datatable row (edit URL).
@@ -265,19 +275,22 @@ notification user. The helper:
 - exits 0 once Telegram confirmed the message
 - exits 75 (`EX_TEMPFAIL`) on a session lock timeout, a delivery deadline
   or a TDLib timeout, rate limit or server error (408, 429 or 5xx).
-  An unreachable proxy can cause the login deadline to expire
+  An unreachable proxy can cause the login deadline to expire. The plugin
+  retries these deliveries, see [Retries](#retries)
 - exits 1 for other handled failures, including invalid credentials,
   a missing chat or insufficient permissions
 - reports the reason on the last line of stderr. The plugin masks the
   bot token, API hash and proxy secret
 - can reauthorize a revoked session once before attempting to send the
   message
+- refuses to run as root, because the session files it would create would
+  lock the notification user out
 
-The helper sends once. If confirmation times out, Telegram may already
-have delivered the message.
-The plugin stops the helper after 30 seconds, including the session lock
-wait. In that case the plugin reports its own timeout without receiving
-exit status 75.
+Deliveries of the same bot share a session and take turns, each waits up to
+15 seconds for the one before it. The helper sends once. If confirmation
+times out, Telegram may already have delivered the message, and the retry can
+deliver it a second time. The plugin stops the helper after 30 seconds,
+including the wait for the session, and retries that delivery too.
 
 `omvnotifier/mtproto.py` checks the format of the settings before the helper
 starts, so the helper receives a well-formed request. Whether the proxy, the

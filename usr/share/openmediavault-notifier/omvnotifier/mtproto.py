@@ -2,6 +2,7 @@ import base64
 import binascii
 import ipaddress
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -11,7 +12,8 @@ from .config import Channel
 
 RUNTIME_PYTHON = "/opt/openmediavault-notifier-mtproxy/bin/python3"
 # The helper reads the request as JSON on stdin and exits 0 once Telegram confirmed
-# the message. On failure the last line it writes to stderr is the reason.
+# the message. On failure the last line it writes to stderr is the reason, and exit
+# status 75 means a later attempt can succeed.
 HELPER = Path(__file__).with_name("mtproxy_helper.py")
 TIMEOUT = 30
 PROXY_LINKS = (("https", "t.me", "/proxy"), ("tg", "proxy", ""))
@@ -20,6 +22,10 @@ HOSTNAME = rf"{HOSTNAME_LABEL}(\.{HOSTNAME_LABEL})*\.?"
 
 
 class MTProtoError(RuntimeError):
+    pass
+
+
+class TemporaryError(MTProtoError):
     pass
 
 
@@ -46,12 +52,13 @@ def deliver(channel: Channel, text: str) -> None:
             f"the MTProxy runtime {RUNTIME_PYTHON} is not installed, see the plugin README"
         ) from None
     except subprocess.TimeoutExpired:
-        raise MTProtoError(f"MTProxy delivery did not finish within {TIMEOUT} seconds") from None
+        raise TemporaryError(f"MTProxy delivery did not finish within {TIMEOUT} seconds") from None
     if result.returncode != 0:
         reason = _last_line(result.stderr)
         for secret in filter(None, (channel.token, channel.apihash, request["proxy"]["secret"])):
             reason = reason.replace(secret, "***")
-        raise MTProtoError(f"MTProxy helper failed with exit status {result.returncode}: {reason}")
+        error = TemporaryError if result.returncode == os.EX_TEMPFAIL else MTProtoError
+        raise error(f"MTProxy helper failed with exit status {result.returncode}: {reason}")
 
 
 def parse_proxy(link: str) -> dict:

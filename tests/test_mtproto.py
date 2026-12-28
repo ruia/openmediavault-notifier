@@ -158,6 +158,14 @@ class DeliverTest(unittest.TestCase):
         self.assertEqual(str(raised.exception),
                          "MTProxy helper failed with exit status 3: rejected *** *** ***")
 
+    def test_only_temporary_failures_can_be_retried(self):
+        for status, temporary in ((75, True), (1, False), (2, False)):
+            with self.subTest(status=status):
+                self.write_helper(f"import sys\nprint('login: deadline expired', file=sys.stderr)\nsys.exit({status})\n")
+                with self.assertRaisesRegex(channels.DeliveryError, "login: deadline expired") as raised:
+                    channels.deliver(mtproxy_channel(), rendered(), self.config)
+                self.assertEqual(isinstance(raised.exception, channels.TemporaryError), temporary)
+
     def test_missing_helper_is_reported(self):
         with self.assertRaisesRegex(channels.DeliveryError, "exit status 2: .*helper.py"):
             channels.deliver(mtproxy_channel(), rendered(), self.config)
@@ -170,7 +178,7 @@ class DeliverTest(unittest.TestCase):
     def test_slow_helper_is_stopped(self):
         self.write_helper("import time\ntime.sleep(10)\n")
         with mock.patch.object(mtproto, "TIMEOUT", 0.5):
-            with self.assertRaisesRegex(channels.DeliveryError, "did not finish within 0.5 seconds"):
+            with self.assertRaisesRegex(channels.TemporaryError, "did not finish within 0.5 seconds"):
                 channels.deliver(mtproxy_channel(), rendered(), self.config)
 
     def test_invalid_settings_do_not_start_the_helper(self):

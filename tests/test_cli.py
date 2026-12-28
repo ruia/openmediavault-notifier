@@ -388,6 +388,20 @@ class CheckMTProxyCommandTest(CliTestCase):
 
 
 class PruneMTProxyCommandTest(CliTestCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(os, "geteuid", return_value=1000)
+        self.geteuid = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_refuses_to_run_as_root(self):
+        self.geteuid.return_value = 0
+        with mock.patch.object(cli.mtproxy_sessions, "prune") as prune:
+            code, _, err = self.run_cli("prune-mtproxy-sessions")
+        self.assertEqual(code, 1)
+        self.assertIn("runuser -u openmediavault-notify -- omv-notifier prune-mtproxy-sessions", err)
+        prune.assert_not_called()
+
     def test_removes_an_orphan_without_loading_tdlib(self):
         root = self.config_path.parent
         (root / "mtproxy.lifecycle.lock").touch()

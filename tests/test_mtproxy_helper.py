@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+import os
 import syslog
 import tempfile
 import time
@@ -73,12 +74,17 @@ class FakeTD:
 
 
 class HelperTest(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(os, "geteuid", return_value=1000)
+        self.geteuid = patcher.start()
+        self.addCleanup(patcher.stop)
+
     def deliver(self, td, *, request=REQUEST):
         with tempfile.TemporaryDirectory() as temp:
             deadline = time.monotonic() + 2
             mtproxy_helper.send(request, int(request["chat_id"]), Path(temp), lambda: td, deadline, deadline + 1)
 
-    def run_helper(self, td, expected, reason, sends, *, lock_wait=2, stale=False):
+    def run_helper(self, td, expected, reason, sends, *, lock_wait=2, stale=False, started=True):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             if stale:
@@ -101,7 +107,7 @@ class HelperTest(unittest.TestCase):
             self.assertEqual(status, expected, errors.getvalue())
             if reason:
                 self.assertIn(reason, errors.getvalue().splitlines()[-1])
-            self.assertEqual(td.stopped, lock_wait > 0)
+            self.assertEqual(td.stopped, started and lock_wait > 0)
             self.assertEqual(sum(call["@type"] == "sendMessage" for call in td.calls), sends)
 
     def test_cleanup_and_logging_errors_do_not_override_delivery(self):
@@ -122,6 +128,36 @@ class HelperTest(unittest.TestCase):
 
     def test_lock_timeout_is_temporary(self):
         self.run_helper(FakeTD(), 75, "lock deadline", 0, lock_wait=0)
+
+    def test_waits_for_a_delivery_that_is_signing_in(self):
+        self.assertGreaterEqual(mtproxy_helper.LOCK_WAIT, 15)
+        self.assertLess(mtproxy_helper.LOCK_WAIT, mtproxy_helper.mtproto.TIMEOUT - mtproxy_helper.CLOSE_RESERVE)
+
+    def test_refuses_to_run_as_root(self):
+        self.geteuid.return_value = 0
+        self.run_helper(FakeTD(), 1, "runuser -u openmediavault-notify", 0, started=False)
+
+    def test_unavailable_runtime_reports_the_cause(self):
+        for error in (OSError("No libtdjson found for Linux armv7l"), ImportError("No module named 'telegram'"),
+                      PermissionError(13, "Permission denied", "/var/lib/openmediavault-notifier/locks")):
+            with self.subTest(error=error), patch.object(FakeTD, "send", side_effect=error):
+                self.run_helper(FakeTD(), 1, str(error), 0)
+
+    def test_invalid_request_is_reported(self):
+        for request in ("", "[]", "{}"):
+            with (
+                self.subTest(request=request),
+                patch("sys.stdin", io.StringIO(request)),
+                redirect_stderr(io.StringIO()) as errors,
+            ):
+                self.assertEqual(mtproxy_helper.main(), 1)
+                self.assertEqual(errors.getvalue(), "invalid MTProxy helper request\n")
+
+    def test_unexpected_tdlib_reply_is_not_blamed_on_the_request(self):
+        td = FakeTD()
+        td.errors["getChat"] = {"@type": "chat"}
+        with self.assertRaisesRegex(KeyError, "id"):
+            self.run_helper(td, 1, None, 0)
 
     def test_direct_tdlib_errors(self):
         for method, code, message, expected in (

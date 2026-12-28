@@ -20,7 +20,7 @@ CLOSING = "authorizationStateClosing"
 CLOSED = "authorizationStateClosed"
 AUTH_ERRORS = {"AUTH_KEY_UNREGISTERED", "AUTH_KEY_INVALID", "SESSION_REVOKED", "SESSION_EXPIRED"}
 CLOSE_RESERVE = 4
-LOCK_WAIT = 2  # shortcut: provisional wait, tune from cold and concurrent sends on OMV
+LOCK_WAIT = 15
 
 
 class DeliveryError(RuntimeError):
@@ -200,13 +200,24 @@ def _new_client():
     return TDJson(library_path=str(library), verbosity=0)
 
 
+def _read_request():
+    try:
+        request = json.load(sys.stdin)
+        return request, mtproto.parse_chat_id(request["chat_id"])
+    except (KeyError, TypeError, ValueError):
+        raise DeliveryError("invalid MTProxy helper request") from None
+
+
 def main():
+    if os.geteuid() == 0:
+        print("MTProxy delivery must run as openmediavault-notify, use"
+              " 'runuser -u openmediavault-notify -- omv-notifier test <channel uuid>'", file=sys.stderr)
+        return 1
     started = time.monotonic()
     deadline = started + mtproto.TIMEOUT - CLOSE_RESERVE
     shutdown_deadline = started + mtproto.TIMEOUT - 1
     try:
-        request = json.load(sys.stdin)
-        chat_id = mtproto.parse_chat_id(request["chat_id"])
+        request, chat_id = _read_request()
         config_file = config.config_path()
         mtproxy_sessions.prune(config_file, deadline=deadline, strict=False)
         lock_deadline = min(deadline, time.monotonic() + LOCK_WAIT)
@@ -219,11 +230,9 @@ def main():
         if isinstance(exc, TDLibError) and (exc.code in (408, 429) or exc.code in range(500, 600)):
             return os.EX_TEMPFAIL
         return 1
-    except (ImportError, OSError):
-        print("MTProxy runtime or session storage is unavailable; see the plugin README", file=sys.stderr)
-        return 1
-    except (KeyError, TypeError, ValueError):
-        print("invalid MTProxy helper request", file=sys.stderr)
+    except (ImportError, OSError) as exc:
+        reason = " ".join(str(exc).splitlines())
+        print(f"MTProxy runtime or session storage is unavailable, see the plugin README: {reason}", file=sys.stderr)
         return 1
     return 0
 
