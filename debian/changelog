@@ -1,3 +1,18 @@
+openmediavault-notifier (8.2.0) stable; urgency=low
+
+  * Retry deliveries that failed for a temporary reason, up to five times
+    within 24 hours. On by default, with a switch on the settings page.
+    Messages sent late show the time of the event.
+  * Deliver a notification to all its channels at the same time, a slow
+    channel no longer holds up the others.
+  * Experimental: add an optional MTProxy connection for Telegram channels,
+    for networks that block api.telegram.org. It needs a separate Python
+    environment, see the README. Thanks to ddark008 for the proposal and
+    the TDLib helper.
+  * Existing Telegram channels keep using the Bot API.
+
+ -- Rui Almeida <rui.almeida011@gmail.com>  Mon, 28 Dec 2026 21:19:34 +0000
+
 openmediavault-notifier (8.1.0) stable; urgency=low
 
   * Move the notifier settings to their own page under
