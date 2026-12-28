@@ -8,7 +8,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import channels, enrich, message, render, retries
+from . import channels, enrich, message, mtproto, mtproxy_sessions, render, retries
 from . import config as config_module
 
 LOG = logging.getLogger("omv-notifier")
@@ -51,6 +51,16 @@ def build_parser() -> argparse.ArgumentParser:
 
     events = subparsers.add_parser("events", help="Print the known event classes as JSON.")
     events.set_defaults(func=cmd_events)
+
+    check_mtproxy = subparsers.add_parser(
+        "check-mtproxy", help="Validate Telegram MTProxy settings given as JSON on stdin."
+    )
+    check_mtproxy.set_defaults(func=cmd_check_mtproxy)
+
+    prune_mtproxy = subparsers.add_parser(
+        "prune-mtproxy-sessions", help="Remove unused Telegram MTProxy sessions."
+    )
+    prune_mtproxy.set_defaults(func=cmd_prune_mtproxy_sessions)
     return parser
 
 
@@ -237,6 +247,31 @@ def cmd_test(args) -> int:
 
 def cmd_events(args) -> int:
     print(json.dumps([{"value": key, "text": title} for key, title in message.EVENT_CLASSES]))
+    return 0
+
+
+def cmd_check_mtproxy(args) -> int:
+    settings = json.load(sys.stdin)
+    try:
+        mtproto.check(settings["mtproxy"], settings["apiid"], settings["apihash"], settings["chatid"])
+    except mtproto.MTProtoError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_prune_mtproxy_sessions(args) -> int:
+    if os.geteuid() == 0:
+        print("omv-notifier prune-mtproxy-sessions must run as openmediavault-notify, use"
+              " 'runuser -u openmediavault-notify -- omv-notifier prune-mtproxy-sessions'", file=sys.stderr)
+        return 1
+    try:
+        mtproxy_sessions.prune(config_module.config_path(), mtproxy_sessions.STATE_DIRECTORY)
+    except mtproxy_sessions.Purging:
+        return 0
+    except (mtproxy_sessions.SessionError, config_module.ConfigError, OSError) as exc:
+        LOG.error("cannot clean MTProxy sessions: %s", exc)
+        return 1
     return 0
 
 

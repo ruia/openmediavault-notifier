@@ -1,6 +1,8 @@
+import hashlib
 import io
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -350,6 +352,69 @@ class TestCommandTest(CliTestCase):
         code, _, err = self.run_cli("test", "x")
         self.assertEqual(code, 1)
         self.assertIn("does not exist", err)
+
+
+class CheckMTProxyCommandTest(CliTestCase):
+    SECRET = "dd" + "b" * 32
+
+    def check(self, **overrides):
+        settings = {
+            "mtproxy": f"tg://proxy?server=proxy.example&port=443&secret={self.SECRET}",
+            "apiid": "123456", "apihash": "a" * 32, "chatid": "42",
+        }
+        settings.update(overrides)
+        with mock.patch.object(sys, "stdin", io.StringIO(json.dumps(settings))):
+            return self.run_cli("check-mtproxy")
+
+    def test_valid_settings(self):
+        self.assertEqual(self.check(), (0, "", ""))
+
+    def test_invalid_link_is_reported_without_the_secret(self):
+        code, out, err = self.check(mtproxy=f"tg://proxy?server=proxy.example&port=0&secret={self.SECRET}")
+        self.assertEqual(code, 1)
+        self.assertEqual(err.strip(), "the MTProxy link is not a valid Telegram proxy link")
+        self.assertNotIn(self.SECRET, out + err)
+
+    def test_mtproxy_rejects_usernames_on_save(self):
+        code, out, err = self.check(chatid="@nas_alerts")
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("chat ID must be numeric", err)
+
+    def test_invalid_api_id_is_reported(self):
+        code, _, err = self.check(apiid="abc")
+        self.assertEqual(code, 1)
+        self.assertIn("API ID", err)
+
+
+class PruneMTProxyCommandTest(CliTestCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(os, "geteuid", return_value=1000)
+        self.geteuid = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_refuses_to_run_as_root(self):
+        self.geteuid.return_value = 0
+        with mock.patch.object(cli.mtproxy_sessions, "prune") as prune:
+            code, _, err = self.run_cli("prune-mtproxy-sessions")
+        self.assertEqual(code, 1)
+        self.assertIn("runuser -u openmediavault-notify -- omv-notifier prune-mtproxy-sessions", err)
+        prune.assert_not_called()
+
+    def test_removes_an_orphan_without_loading_tdlib(self):
+        root = self.config_path.parent
+        (root / "mtproxy.lifecycle.lock").touch()
+        state = root / "state"
+        state.mkdir()
+        orphan = state / hashlib.sha256(b"orphan").hexdigest()
+        orphan.mkdir()
+        write_config(self.config_path)
+
+        with mock.patch("omvnotifier.mtproxy_sessions.STATE_DIRECTORY", state):
+            self.assertEqual(self.run_cli("prune-mtproxy-sessions"), (0, "", ""))
+
+        self.assertFalse(orphan.exists())
 
 
 class EventsCommandTest(CliTestCase):
