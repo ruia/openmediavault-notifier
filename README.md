@@ -51,7 +51,7 @@ Download the `.deb` from the [releases](https://github.com/ruia/openmediavault-n
 page, copy it to the server and install it:
 
 ```
-apt install ./openmediavault-notifier_8.1.0_all.deb
+apt install ./openmediavault-notifier_8.2.0_all.deb
 ```
 
 Then hard-reload the web interface (Ctrl+Shift+R). The web interface caches
