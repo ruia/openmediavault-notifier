@@ -1,5 +1,6 @@
 openmediavault-notifier (8.3.0) stable; urgency=low
 
+  * Support openmediavault 7 (7.7.24-7, Debian 12) with the same package.
   * Add event types for Fail2ban, ZFS pools, hardware alerts (NVIDIA GPU,
     standby system disk) and backup and plugin jobs (SnapRAID, restic,
     Anacron, ZFS and Bcachefs jobs). These messages were "Other" before.
@@ -14,7 +15,7 @@ openmediavault-notifier (8.3.0) stable; urgency=low
   * Use the first line of the text as the title of a message that arrives
     without a subject.
 
- -- Rui Almeida <rui.almeida011@gmail.com>  Tue, 29 Dec 2026 16:03:45 +0000
+ -- Rui Almeida <rui.almeida011@gmail.com>  Tue, 29 Dec 2026 16:30:27 +0000
 
 openmediavault-notifier (8.2.0) stable; urgency=low
 

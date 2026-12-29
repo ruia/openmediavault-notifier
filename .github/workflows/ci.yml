@@ -10,7 +10,26 @@ permissions:
   contents: write
 
 jobs:
+  test-debian-12:
+    runs-on: ubuntu-latest
+    container: debian:bookworm
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            make python3 python3-yaml php-cli
+
+      - name: Test
+        run: make test
+
+      - name: Lint
+        run: make lint
+
   build:
+    needs: test-debian-12
     runs-on: ubuntu-latest
     container: debian:trixie
     steps:

@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/ruia/openmediavault-notifier/actions/workflows/ci.yml/badge.svg)](https://github.com/ruia/openmediavault-notifier/actions/workflows/ci.yml)
 
-openmediavault 8 plugin that forwards system notifications to Discord, Slack,
-Telegram, ntfy and Gotify, and sends improved email messages.
+Plugin for openmediavault 7 and 8 that forwards system notifications to
+Discord, Slack, Telegram, ntfy and Gotify, and sends improved email messages.
 
 Every notification openmediavault emits is classified, enriched and rendered
 before delivery. A file system alert names the disk label, device, model and
@@ -24,12 +24,8 @@ Details: space usage test succeeded [current space usage = 92.4%]
 ## Features
 
 - Channels: Discord, Slack, Telegram, ntfy, Gotify, Email (text + HTML).
-- Event classes: monitoring file systems, monitoring CPU/memory/load,
-  monitoring services, S.M.A.R.T., RAID (mdadm), ZFS pools, hardware alerts
-  (NVIDIA GPU, standby system disk), package updates, scheduled tasks, backup
-  and plugin jobs (SnapRAID, restic, Anacron, ZFS and Bcachefs jobs),
-  authentication, Fail2ban, system, other.
-- Per channel: enable, event filter, skip recovery events, sender name.
+- Per channel: enable, filter by [event type](#event-types), skip recovery
+  events, sender name.
 - Disk and share enrichment for file system and S.M.A.R.T. events.
 - Optional replacement of the stock openmediavault emails.
 - Retries for channels that can't be reached, up to five times within a day.
@@ -40,8 +36,9 @@ Details: space usage test succeeded [current space usage = 92.4%]
 
 ## Requirements
 
-- openmediavault 8.0.5-2 or later. Older 8.x releases drop all outgoing mail
-  once email notifications are enabled after the installation.
+- openmediavault 8.0.5-2 or later, or openmediavault 7.7.24-7, the last
+  release of version 7. The first 8.0 releases drop all outgoing mail once
+  email notifications are enabled after the installation.
 - Email notifications enabled in System > Notification > Settings. The
   notification pipeline that feeds this plugin only runs when the mail
   system is active. You can keep an external SMTP server configured and still
@@ -86,7 +83,8 @@ Create one channel per destination.
 
 Common fields:
 
-- Events: the event classes forwarded to this channel, empty means all.
+- Events: the [event types](#event-types) forwarded to this channel, empty
+  means all.
 - Skip recovery events: drop "back to normal" messages.
 - Sender name: shown as the sender in Discord and Slack, used in the From
   header of emails. Defaults to the host name.
@@ -121,7 +119,7 @@ Saving checks the format of the link, the API ID, the API hash and the chat
 id, not whether they work: use the test button for that. Switching a channel
 back to the Bot API clears the three MTProxy fields.
 
-Install the optional runtime as root on Debian 13 (amd64 or arm64):
+Install the optional runtime as root on Debian 12 or 13 (amd64 or arm64):
 
 ```sh
 apt install python3-venv
@@ -153,6 +151,29 @@ The bot token, API hash and proxy secret reach the helper on stdin.
 The plugin masks these values in the helper's error message. The proxy cannot
 read the messages or the bot token, it only forwards Telegram's encrypted
 traffic.
+
+### Event types
+
+| Type | Messages |
+|---|---|
+| Monitoring: file systems | space usage, missing mount points |
+| Monitoring: CPU, memory, load | resource limits of the system |
+| Monitoring: services | services that stopped or came back |
+| S.M.A.R.T. | disk health and temperature |
+| RAID | mdadm arrays |
+| ZFS pools | scrub, resilver, device faults |
+| Hardware alerts | NVIDIA GPU, standby system disk |
+| Package updates | available updates, unattended upgrades |
+| Scheduled tasks | openmediavault's own tasks, ClamAV scans, USB backups, anything run by cron |
+| Backup and plugin jobs | SnapRAID, restic, Anacron, ZFS and Bcachefs jobs |
+| Authentication | logins, locked users |
+| Fail2ban | bans, started and stopped jails |
+| System | reboot required, pending changes, UPS, certificates, viruses, I/O errors |
+| Other | everything else |
+
+A scheduled task is shown as failed when its email reports the failure. That
+needs the task's option to send an email only on errors, which openmediavault
+7 doesn't have.
 
 ### Settings
 
@@ -258,8 +279,9 @@ tests/                                   unit tests
 ### Versioning
 
 The version lives in `debian/changelog` and follows the omv-extras scheme:
-the first number is the openmediavault major release, so `8.x.y` targets
-openmediavault 8. Every release adds a changelog entry with a higher version,
+the first number is the newest openmediavault major release it supports, so
+`8.x.y` is for openmediavault 8. The same package also installs on
+openmediavault 7. Every release adds a changelog entry with a higher version,
 apt only upgrades when the version increases. Configuration migrations in
 `confdb/migrations.d/` are named after the version that introduces them and
 run when upgrading from that version or an older one. One that must not run
@@ -315,7 +337,7 @@ credentials and the chat work is only known once the helper tries them.
 Telegram MTProxy support was proposed and first built by
 [ddark008](https://github.com/ddark008) in
 [#3](https://github.com/ruia/openmediavault-notifier/issues/3). The plugin
-uses their proxy link parser and settings checks.
+uses their TDLib helper, proxy link parser and settings checks.
 
 ## License
 
