@@ -38,6 +38,10 @@ class ParseTest(unittest.TestCase):
         with self.assertRaisesRegex(config_module.ConfigError, "'retry' must be a boolean"):
             make_config(retry="sometimes")
 
+    def test_sign_in_codes_are_not_forwarded_by_default(self):
+        self.assertFalse(make_config().signincodes)
+        self.assertTrue(make_config(signincodes=True).signincodes)
+
     def test_missing_key_is_reported_by_name(self):
         raw = raw_config()
         del raw["hostname"]

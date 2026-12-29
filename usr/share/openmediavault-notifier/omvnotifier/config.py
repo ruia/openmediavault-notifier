@@ -84,6 +84,7 @@ class Config:
     enable: bool
     replaceemail: bool
     retry: bool
+    signincodes: bool
     uiurl: str
     hostname: str
     domainname: str
@@ -128,6 +129,7 @@ def parse(raw) -> Config:
         enable=_bool(raw, "enable"),
         replaceemail=_bool(raw, "replaceemail"),
         retry=_optional_bool(raw, "retry", True),
+        signincodes=_optional_bool(raw, "signincodes", False),
         uiurl=_str(raw, "uiurl"),
         hostname=_str(raw, "hostname"),
         domainname=_str(raw, "domainname"),

@@ -95,6 +95,7 @@ class Notifier extends \OMV\Rpc\ServiceAbstract
             "enable" => $params['enable'],
             "replaceemail" => $params['replaceemail'],
             "retry" => $params['retry'],
+            "signincodes" => $params['signincodes'],
             "uiurl" => $params['uiurl'],
         ]);
         $db->set($object);

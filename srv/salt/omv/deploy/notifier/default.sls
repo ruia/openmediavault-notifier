@@ -55,6 +55,7 @@
   'enable': settings.enable | to_bool,
   'replaceemail': settings.replaceemail | to_bool,
   'retry': settings.retry | to_bool,
+  'signincodes': settings.signincodes | to_bool,
   'uiurl': settings.uiurl,
   'hostname': dns.hostname,
   'domainname': dns.domainname,

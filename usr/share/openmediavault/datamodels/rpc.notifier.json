@@ -16,6 +16,10 @@
 				"type": "boolean",
 				"required": true
 			},
+			"signincodes": {
+				"type": "boolean",
+				"required": true
+			},
 			"uiurl": {
 				"type": "string",
 				"required": true

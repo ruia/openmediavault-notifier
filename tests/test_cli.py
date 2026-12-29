@@ -110,6 +110,21 @@ class DispatchTest(CliTestCase):
         self.deliver.assert_not_called()
         self.assertIn("no channel accepts event 'monit-filesystem'", err)
 
+    def dispatch_sign_in_code(self, **overrides):
+        write_config(self.config_path, channels=[
+            raw_channel(uuid="1", name="Chat", type="ntfy", url="https://n", topic="nas"),
+            raw_channel(uuid="2", name="Mail", type="email"),
+        ], **overrides)
+        with mock.patch.dict(os.environ, {"OMV_NOTIFICATION_SUBJECT": "Your sign-in verification code"}):
+            self.assertEqual(self.dispatch("Use this code to sign in\n\n123456\n")[0], 0)
+        return sorted(call.args[0].name for call in self.deliver.call_args_list)
+
+    def test_sign_in_codes_go_to_email_channels_only(self):
+        self.assertEqual(self.dispatch_sign_in_code(), ["Mail"])
+
+    def test_sign_in_codes_go_to_every_channel_when_turned_on(self):
+        self.assertEqual(self.dispatch_sign_in_code(signincodes=True), ["Chat", "Mail"])
+
     def test_disabled_plugin(self):
         write_config(self.config_path, enable=False)
         self.assertEqual(self.dispatch()[0], 0)
