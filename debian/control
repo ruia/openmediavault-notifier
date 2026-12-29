@@ -9,7 +9,8 @@ Homepage: https://github.com/ruia/openmediavault-notifier
 
 Package: openmediavault-notifier
 Architecture: all
-Depends: openmediavault (>= 8.0.5-2),
+Depends: openmediavault (>= 7.7.24-7),
+         openmediavault (>= 8.0.5-2) | openmediavault (<< 8~),
          python3,
          util-linux,
          ${misc:Depends}
