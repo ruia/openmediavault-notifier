@@ -110,6 +110,8 @@ def cmd_dispatch(args) -> int:
         channel for channel in config.channels
         if channel.accepts(notification.event, notification.recovery)
     ]
+    if message.is_sign_in_code(notification) and not config.signincodes:
+        targets = [channel for channel in targets if channel.type == "email"]
     if not targets:
         LOG.info("no channel accepts event '%s' (%s)", notification.event, notification.subject)
         return 0

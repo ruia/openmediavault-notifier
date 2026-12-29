@@ -25,8 +25,10 @@ Details: space usage test succeeded [current space usage = 92.4%]
 
 - Channels: Discord, Slack, Telegram, ntfy, Gotify, Email (text + HTML).
 - Event classes: monitoring file systems, monitoring CPU/memory/load,
-  monitoring services, S.M.A.R.T., RAID (mdadm), ZFS pools, package updates,
-  scheduled tasks, authentication, Fail2ban, system, other.
+  monitoring services, S.M.A.R.T., RAID (mdadm), ZFS pools, hardware alerts
+  (NVIDIA GPU, standby system disk), package updates, scheduled tasks, backup
+  and plugin jobs (SnapRAID, restic, Anacron, ZFS and Bcachefs jobs),
+  authentication, Fail2ban, system, other.
 - Per channel: enable, event filter, skip recovery events, sender name.
 - Disk and share enrichment for file system and S.M.A.R.T. events.
 - Optional replacement of the stock openmediavault emails.
@@ -51,7 +53,7 @@ Download the `.deb` from the [releases](https://github.com/ruia/openmediavault-n
 page, copy it to the server and install it:
 
 ```
-apt install ./openmediavault-notifier_8.2.0_all.deb
+apt install ./openmediavault-notifier_8.3.0_all.deb
 ```
 
 Then hard-reload the web interface (Ctrl+Shift+R). The web interface caches
@@ -166,6 +168,9 @@ traffic.
   the delivery is tried again up to five times within 24 hours, see
   [Retries](#retries). Turned off, each channel gets a single attempt and a
   failure is only logged.
+- Forward sign-in codes to chat: off by default. The email two-factor plugin
+  sends its one-time codes by email, and anyone who can read a channel could
+  use them. Turned off, only Email channels get these messages.
 - Web interface URL: optional link added to notifications.
 
 ## How it works

@@ -19,6 +19,10 @@
 			"type": "boolean",
 			"default": true
 		},
+		"signincodes": {
+			"type": "boolean",
+			"default": false
+		},
 		"uiurl": {
 			"type": "string",
 			"default": ""

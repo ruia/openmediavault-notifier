@@ -1,3 +1,21 @@
+openmediavault-notifier (8.3.0) stable; urgency=low
+
+  * Add event types for Fail2ban, ZFS pools, hardware alerts (NVIDIA GPU,
+    standby system disk) and backup and plugin jobs (SnapRAID, restic,
+    Anacron, ZFS and Bcachefs jobs). These messages were "Other" before.
+    Channels that list "Other" get the new types on upgrade, so they keep
+    receiving them.
+  * Show scheduled tasks, ClamAV scans and USB backups that failed as failed,
+    with severity warning, when their email reports the failure.
+  * Mark ZFS device faults and SnapRAID errors as critical, and SnapRAID
+    warnings and scrubs that found damage as warnings.
+  * Send the one-time sign-in codes of the email two-factor plugin only to
+    Email channels. A new setting forwards them to chat channels too.
+  * Use the first line of the text as the title of a message that arrives
+    without a subject.
+
+ -- Rui Almeida <rui.almeida011@gmail.com>  Tue, 29 Dec 2026 16:03:45 +0000
+
 openmediavault-notifier (8.2.0) stable; urgency=low
 
   * Retry deliveries that failed for a temporary reason, up to five times

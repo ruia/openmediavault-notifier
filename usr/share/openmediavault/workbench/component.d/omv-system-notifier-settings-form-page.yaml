@@ -25,6 +25,11 @@ data:
         label: _("Retry failed deliveries")
         hint: _("When a channel can't be reached, try again up to five times within 24 hours. A message sent late says when the event happened.")
         value: true
+      - type: checkbox
+        name: signincodes
+        label: _("Forward sign-in codes to chat")
+        hint: _("Also send the one-time codes of the email two-factor plugin to Discord, Slack, Telegram, ntfy and Gotify channels. Anyone who can read the channel can see the code. This does not affect Email channels.")
+        value: false
       - type: textInput
         name: uiurl
         label: _("Web interface URL")

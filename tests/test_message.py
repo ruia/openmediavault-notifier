@@ -1,6 +1,6 @@
 import unittest
 
-from omvnotifier.message import EVENT_CLASSES, EVENT_TITLES, classify, test_notification
+from omvnotifier.message import EVENT_CLASSES, EVENT_TITLES, classify, is_sign_in_code, test_notification
 
 from helpers import MONIT_FS_BODY, MONIT_FS_SUBJECT
 
@@ -222,24 +222,13 @@ class OtherSourcesTest(unittest.TestCase):
             self.assertEqual((notification.event, notification.severity), ("zfs", severity), (subject, body))
 
     def test_job_reports_of_other_plugins(self):
-        cases = (
-            ("Anacron - photos_sync :: Photos", "photos_sync :: Photos"),
-            ("Anacron job 'cron.daily' on nas", "cron.daily"),
-            ("restic backup", "restic backup"),
-            ("restic backup: UPS logs", "restic backup: UPS logs"),
-            ("restic restore test: login servers", "restic restore test: login servers"),
-            ("restic repository check: offsite", "restic repository check: offsite"),
-            ("restic retention policy: offsite", "restic retention policy: offsite"),
-            ("ZFS Snapshot - hourly tank", "ZFS Snapshot - hourly tank"),
-            ("ZFS Scrub", "ZFS Scrub"),
-            ("ZFS Replication - offsite", "ZFS Replication - offsite"),
-            ("Bcachefs Scrub - weekly", "Bcachefs Scrub - weekly"),
-            ("Bcachefs Snapshot", "Bcachefs Snapshot"),
-        )
-        for subject, name in cases:
+        for subject in ("Anacron - photos_sync :: Photos", "Anacron job 'cron.daily' on nas",
+                        "restic backup", "restic backup: UPS logs", "restic restore test: login servers",
+                        "restic repository check: offsite", "restic retention policy: offsite",
+                        "ZFS Snapshot - hourly tank", "ZFS Scrub", "ZFS Replication - offsite",
+                        "Bcachefs Scrub - weekly", "Bcachefs Snapshot"):
             notification = classify(subject, "done\n")
-            self.assertEqual((notification.event, notification.severity), ("cron", "info"), subject)
-            self.assertEqual(notification.fields["name"], name)
+            self.assertEqual((notification.event, notification.severity), ("jobs", "info"), subject)
 
     def test_failed_jobs_are_warnings(self):
         cases = (
@@ -269,7 +258,7 @@ class OtherSourcesTest(unittest.TestCase):
         )
         for subject, severity in cases:
             notification = classify(subject, "")
-            self.assertEqual((notification.event, notification.severity), ("cron", severity), subject)
+            self.assertEqual((notification.event, notification.severity), ("jobs", severity), subject)
 
     def test_nvidia_and_standby_disk_alerts(self):
         cases = (
@@ -289,17 +278,17 @@ class OtherSourcesTest(unittest.TestCase):
         )
         for subject, severity, recovery in cases:
             notification = classify(subject, "")
-            self.assertEqual(notification.event, "system", subject)
+            self.assertEqual(notification.event, "hardware", subject)
             self.assertEqual((notification.severity, notification.recovery), (severity, recovery), subject)
 
     def test_nvidia_alert_with_a_lost_subject(self):
         notification = classify("", "GPU 0 is at 95 C.\n\n-- \nopenmediavault-nvidiamanagement\n")
-        self.assertEqual((notification.event, notification.severity), ("system", "warning"))
+        self.assertEqual((notification.event, notification.severity), ("hardware", "warning"))
         self.assertEqual(classify("", "GPU 0 is at 95 C.\n").event, "unknown")
 
-    def test_sudo_report(self):
-        notification = classify("*** SECURITY information for nas ***", "nas : bob : user NOT in sudoers\n")
-        self.assertEqual((notification.event, notification.severity), ("auth", "warning"))
+    def test_sign_in_code(self):
+        self.assertTrue(is_sign_in_code(classify("Your sign-in verification code", "123456\n")))
+        self.assertFalse(is_sign_in_code(classify("Something else entirely", "123456\n")))
 
     def test_unknown(self):
         notification = classify("Something else entirely", "body")

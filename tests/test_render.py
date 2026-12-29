@@ -84,12 +84,11 @@ class HeadlineTest(unittest.TestCase):
                          "storagecenter: GPU 0 is at 95 C.")
         self.assertEqual(render(classify("", ""), self.config).title, "storagecenter: Notification")
 
-    def test_failed_and_snapraid_jobs(self):
+    def test_failed_task(self):
         cases = (
             ("Cron - sync photos (failed)", "", "Scheduled task 'sync photos' failed"),
             ("Cron (failed)", "", "Scheduled task failed"),
             ("Cron - Offsite backup", "Exit status: 7\n", "Scheduled task 'Offsite backup' failed"),
-            ("SnapRAID - ERROR: Diff Job FAILED", "", "SnapRAID - ERROR: Diff Job FAILED"),
         )
         for subject, body, headline in cases:
             self.assertEqual(render(classify(subject, body), self.config).title, f"storagecenter: {headline}")

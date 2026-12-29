@@ -12,6 +12,7 @@ set -e
 #       <enable>1</enable>
 #       <replaceemail>0</replaceemail>
 #       <retry>1</retry>
+#       <signincodes>0</signincodes>
 #       <uiurl></uiurl>
 #       <channels>
 #         <channel>
@@ -42,6 +43,7 @@ if ! omv_config_exists "/config/services/notifier"; then
 	omv_config_add_key "/config/services/notifier" "enable" "1"
 	omv_config_add_key "/config/services/notifier" "replaceemail" "0"
 	omv_config_add_key "/config/services/notifier" "retry" "1"
+	omv_config_add_key "/config/services/notifier" "signincodes" "0"
 	omv_config_add_key "/config/services/notifier" "uiurl" ""
 	omv_config_add_node "/config/services/notifier" "channels"
 fi

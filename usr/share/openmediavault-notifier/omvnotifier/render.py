@@ -128,8 +128,6 @@ def _mdadm_headline(notification: Notification) -> str:
 
 def _cron_headline(notification: Notification) -> str:
     name = notification.fields.get("name")
-    if not name and not notification.subject.startswith("Cron"):
-        return _subject_headline(notification)
     outcome = "finished" if notification.severity == "info" else "failed"
     return f"Scheduled task '{name}' {outcome}" if name else f"Scheduled task {outcome}"
 
