@@ -79,6 +79,21 @@ class HeadlineTest(unittest.TestCase):
         self.assertIn("Scheduled task finished", render(classify("Cron", ""), self.config).title)
         self.assertEqual(render(classify("Whatever happened", ""), self.config).title, "storagecenter: Whatever happened")
 
+    def test_empty_subject_uses_the_first_line_of_the_body(self):
+        self.assertEqual(render(classify("", "\nGPU 0 is at 95 C.\nmore\n"), self.config).title,
+                         "storagecenter: GPU 0 is at 95 C.")
+        self.assertEqual(render(classify("", ""), self.config).title, "storagecenter: Notification")
+
+    def test_failed_and_snapraid_jobs(self):
+        cases = (
+            ("Cron - sync photos (failed)", "", "Scheduled task 'sync photos' failed"),
+            ("Cron (failed)", "", "Scheduled task failed"),
+            ("Cron - Offsite backup", "Exit status: 7\n", "Scheduled task 'Offsite backup' failed"),
+            ("SnapRAID - ERROR: Diff Job FAILED", "", "SnapRAID - ERROR: Diff Job FAILED"),
+        )
+        for subject, body, headline in cases:
+            self.assertEqual(render(classify(subject, body), self.config).title, f"storagecenter: {headline}")
+
 
 class BodyTest(unittest.TestCase):
     def setUp(self):

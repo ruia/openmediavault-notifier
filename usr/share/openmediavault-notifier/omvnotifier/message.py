@@ -8,9 +8,11 @@ EVENT_CLASSES = (
     ("monit-process", "Monitoring: services"),
     ("smart", "S.M.A.R.T."),
     ("mdadm", "RAID"),
+    ("zfs", "ZFS pools"),
     ("updates", "Package updates"),
     ("cron", "Scheduled tasks"),
     ("auth", "Authentication"),
+    ("fail2ban", "Fail2ban"),
     ("system", "System"),
     ("unknown", "Other"),
 )
@@ -43,8 +45,23 @@ _SMART_DEVICE = re.compile(r"^Device:\s*(?P<device>/dev/[^\s,]+)", re.MULTILINE)
 _SMART_INFO = re.compile(r"^Device info:\s*\n(?P<info>.+)$", re.MULTILINE)
 _MDADM_SUBJECT = re.compile(r"^(?P<event>[A-Za-z]+) event on (?P<device>/dev/[^:\s]+):(?P<host>\S+)$")
 _UPDATES_SUBJECT = re.compile(r"^(?:(?P<count>\d+) package update\(s\) available|No package updates available)$")
-_CRON_SUBJECT = re.compile(r"^Cron(?:\s*-\s*(?P<name>.+)|\s*<.*)?$")
-_CLAMAV_SCAN_SUBJECT = re.compile(r"^ClamAV(?: - (?P<name>.+))?$")
+_FAIL2BAN_SUBJECT = re.compile(r"^\[Fail2Ban\] ")
+_ZFS_SUBJECT = re.compile(r"^ZFS (?:device fault|(?P<event>[a-z_.]+) (?:event|(?P<error>error)))\b.* on \S+$")
+_ZFS_DATA_LOSS = re.compile(r"^errors: (?!No known data errors)|^ *scan: .* with [1-9]\d* errors", re.MULTILINE)
+_ZFS_SCRUB_TROUBLE = re.compile(r"^ *state: (?!ONLINE)|^ *scan: scrub repaired (?!0B? )", re.MULTILINE)
+_JOB_SUBJECTS = tuple(re.compile(pattern) for pattern in (
+    r"^Cron(?:\s*-\s*(?P<name>.+)|\s*<.*)?$",
+    r"^ClamAV(?: - (?P<name>.+))?$",
+    r"^Anacron - (?P<name>.+)$",
+    r"^Anacron job '(?P<name>.+)' on \S+$",
+    r"^(?P<name>restic (?:backup|restore test|repository check|retention policy)(?:: .+)?)$",
+    r"^(?P<name>(?:ZFS|Bcachefs) (?:Snapshot|Scrub|Replication)(?: - .+)?)$",
+))
+_JOB_FAILED_SUFFIX = re.compile(r"\s*\(failed\)$")
+_JOB_EXIT_STATUS = re.compile(r"^Exit status: [1-9]\d*\s*\Z", re.MULTILINE)
+_SNAPRAID_SUBJECT = re.compile(r"^(?:SnapRAID - |\[(?:COMPLETED|WARNING|SEVERE WARNING)\] .*\bSnapRAID\b)")
+_SNAPRAID_CRITICAL = re.compile(r"^(?:SnapRAID - ERROR|\[SEVERE WARNING\])")
+_SNAPRAID_WARNING = re.compile(r"^(?:SnapRAID - WARNING|\[WARNING\])")
 _USBBACKUP_SUBJECT = re.compile(
     r"^USB Backup \(shared folder=(?P<folder>.*), device=(?P<device>[^)]*)\)(?: - (?P<name>.+))?$"
 )
@@ -54,8 +71,19 @@ _UNATTENDED_SUBJECT = re.compile(
 )
 _IO_ERROR_SUBJECT = re.compile(r"^I/O error detected on device '(?P<device>[^']+)'$")
 _VIRUS_SUBJECT = re.compile(r"^VIRUS ALERT: ")
+_NVIDIA_SUBJECT = re.compile(r"^\[\S+\] NVIDIA (?:GPU|driver)\b")
+_NVIDIA_RECOVERY = re.compile(r"back to normal|responding again")
+# openmediavault passes on the first line of a subject only, and this plugin
+# wraps long ones, sometimes right after "Subject:".
+_NVIDIA_SIGNATURE = "\n-- \nopenmediavault-nvidiamanagement"
+_STANDBY_BOOT_SUBJECT = re.compile(r"^\S+ is (?:running from its STANDBY|STILL running from its standby) system disk$")
+_STANDBY_SUBJECT = re.compile(
+    r"^(?:\S+: (?:standby copies are PAUSED|NOTHING was copied: |copying the system disk to the standby FAILED"
+    r"|the standby system disk is out of date)|\[\S+\] os-clone: )"
+)
 _AUTH_SUBJECT = re.compile(
-    r"locked users|log ?in|sudo|unauthori[sz]ed|two.factor|\b2fa\b|authentication|one.time password",
+    r"^\*{3} SECURITY information for |locked users|log ?in|sudo|unauthori[sz]ed|two.factor|\b2fa\b"
+    r"|authentication|one.time password",
     re.IGNORECASE,
 )
 _SYSTEM_SUBJECTS = (
@@ -193,24 +221,59 @@ def _classify_updates(subject, body, hostname):
     return None
 
 
+def _classify_fail2ban(subject, body, hostname):
+    if not _FAIL2BAN_SUBJECT.match(subject):
+        return None
+    return "fail2ban", "info", False, {}
+
+
+def _classify_zfs(subject, body, hostname):
+    match = _ZFS_SUBJECT.match(subject)
+    if not match:
+        return None
+    event = match.group("event")
+    if event is None or match.group("error"):
+        severity = "critical"
+    elif _ZFS_DATA_LOSS.search(body) or (event == "scrub_finish" and _ZFS_SCRUB_TROUBLE.search(body)):
+        severity = "warning"
+    else:
+        severity = "info"
+    return "zfs", severity, False, {}
+
+
 def _classify_cron(subject, body, hostname):
-    match = _CRON_SUBJECT.match(subject) or _CLAMAV_SCAN_SUBJECT.match(subject)
-    if match:
-        name = (match.group("name") or "").strip()
-        return "cron", "info", False, _non_empty({"name": name})
+    job, failed = _JOB_FAILED_SUFFIX.subn("", subject)
+    severity = "warning" if failed or _JOB_EXIT_STATUS.search(body) else "info"
+    for pattern in _JOB_SUBJECTS:
+        match = pattern.match(job)
+        if match:
+            return "cron", severity, False, _non_empty({"name": (match.group("name") or "").strip()})
     match = _USBBACKUP_SUBJECT.match(subject)
     if match:
         name = (match.group("name") or "").strip() or f"USB backup of {match.group('folder')}"
-        return "cron", "info", False, {"name": name, "device": match.group("device")}
+        return "cron", severity, False, {"name": name, "device": match.group("device")}
     return None
+
+
+def _classify_snapraid(subject, body, hostname):
+    if not _SNAPRAID_SUBJECT.match(subject):
+        return None
+    if _SNAPRAID_CRITICAL.match(subject):
+        return "cron", "critical", False, {}
+    return "cron", "warning" if _SNAPRAID_WARNING.match(subject) else "info", False, {}
 
 
 def _classify_alerts(subject, body, hostname):
     match = _IO_ERROR_SUBJECT.match(subject)
     if match:
         return "system", "critical", False, {"device": f"/dev/{match.group('device')}"}
-    if _VIRUS_SUBJECT.match(subject):
+    if _VIRUS_SUBJECT.match(subject) or _STANDBY_BOOT_SUBJECT.match(subject):
         return "system", "critical", False, {}
+    if _STANDBY_SUBJECT.match(subject):
+        return "system", "warning", False, {}
+    if _NVIDIA_SUBJECT.match(subject) or (not subject and body.rstrip().endswith(_NVIDIA_SIGNATURE)):
+        recovery = bool(_NVIDIA_RECOVERY.search(subject))
+        return "system", "info" if recovery else "warning", recovery, {}
     return None
 
 
@@ -246,7 +309,10 @@ _MATCHERS = (
     _classify_smart,
     _classify_mdadm,
     _classify_updates,
+    _classify_fail2ban,
+    _classify_zfs,
     _classify_cron,
+    _classify_snapraid,
     _classify_alerts,
     _classify_ups,
     _classify_auth,

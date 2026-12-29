@@ -5,6 +5,12 @@ from omvnotifier.message import EVENT_CLASSES, EVENT_TITLES, classify, test_noti
 from helpers import MONIT_FS_BODY, MONIT_FS_SUBJECT
 
 
+def zpool_status(scan, *, state="ONLINE", errors=0, data="No known data errors"):
+    return (f"ZFS has finished a scrub:\n\n  pool: tank\n state: {state}\n"
+            f"  scan: {scan} in 00:00:03 with {errors} errors on Tue Dec 29 15:46:41 2026\n"
+            f"config:\n\n\tNAME  STATE  READ WRITE CKSUM\n\ttank  {state}  0  0  0\n\nerrors: {data}\n")
+
+
 class MonitTest(unittest.TestCase):
     def test_filesystem_recovery(self):
         notification = classify(MONIT_FS_SUBJECT, MONIT_FS_BODY, hostname="storagecenter")
@@ -184,6 +190,116 @@ class OtherSourcesTest(unittest.TestCase):
         self.assertEqual(notification.fields, {"name": "USB backup of photos", "device": "/dev/disk/by-uuid/abc"})
         notification = classify("USB Backup (shared folder=a, b, device=/dev/sdc1) - Weekly", "")
         self.assertEqual(notification.fields["name"], "Weekly")
+
+    def test_fail2ban(self):
+        for subject in ("[Fail2Ban] sshd: banned 203.0.113.7 from nas.lan",
+                        "[Fail2Ban] sshd: banned 2001:db8::7 from nas.lan",
+                        "[Fail2Ban] sshd: started on nas.lan",
+                        "[Fail2Ban] sshd: stopped on nas.lan",
+                        "[Fail2Ban] proftpd: banned 198.51.100.9 from login.example.org",
+                        "[Fail2Ban] ups-web-login: banned 198.51.100.9 from nas.lan"):
+            notification = classify(subject, "Hi,\n")
+            self.assertEqual((notification.event, notification.severity), ("fail2ban", "info"), subject)
+
+    def test_zfs_events(self):
+        cases = (
+            ("ZFS device fault for pool tank on nas", "  state: FAULTED\n", "critical"),
+            ("ZFS checksum error for tank on nas", "", "critical"),
+            ("ZFS scrub_finish event for tank on nas", zpool_status("scrub repaired 0B"), "info"),
+            ("ZFS scrub_finish event for UPS on nas", zpool_status("scrub repaired 0B"), "info"),
+            ("ZFS scrub_finish event for login on nas", zpool_status("scrub repaired 0B"), "info"),
+            ("ZFS scrub_finish event for tank on nas", zpool_status("scrub repaired 39.8M"), "warning"),
+            ("ZFS scrub_finish event for tank on nas", zpool_status("scrub repaired 0B", errors=2), "warning"),
+            ("ZFS scrub_finish event for tank on nas", zpool_status("scrub repaired 0B", state="DEGRADED"), "warning"),
+            ("ZFS scrub_finish event for tank on nas",
+             zpool_status("scrub repaired 0B", data="2 data errors, use '-v' for a list"), "warning"),
+            ("ZFS resilver_finish event for tank on nas", zpool_status("resilvered 60.4M", state="DEGRADED"), "info"),
+            ("ZFS resilver_finish event for tank on nas", zpool_status("resilvered 60.4M", errors=3), "warning"),
+            ("ZFS config_sync event on nas", "", "info"),
+        )
+        for subject, body, severity in cases:
+            notification = classify(subject, body)
+            self.assertEqual((notification.event, notification.severity), ("zfs", severity), (subject, body))
+
+    def test_job_reports_of_other_plugins(self):
+        cases = (
+            ("Anacron - photos_sync :: Photos", "photos_sync :: Photos"),
+            ("Anacron job 'cron.daily' on nas", "cron.daily"),
+            ("restic backup", "restic backup"),
+            ("restic backup: UPS logs", "restic backup: UPS logs"),
+            ("restic restore test: login servers", "restic restore test: login servers"),
+            ("restic repository check: offsite", "restic repository check: offsite"),
+            ("restic retention policy: offsite", "restic retention policy: offsite"),
+            ("ZFS Snapshot - hourly tank", "ZFS Snapshot - hourly tank"),
+            ("ZFS Scrub", "ZFS Scrub"),
+            ("ZFS Replication - offsite", "ZFS Replication - offsite"),
+            ("Bcachefs Scrub - weekly", "Bcachefs Scrub - weekly"),
+            ("Bcachefs Snapshot", "Bcachefs Snapshot"),
+        )
+        for subject, name in cases:
+            notification = classify(subject, "done\n")
+            self.assertEqual((notification.event, notification.severity), ("cron", "info"), subject)
+            self.assertEqual(notification.fields["name"], name)
+
+    def test_failed_jobs_are_warnings(self):
+        cases = (
+            ("Cron - sync photos (failed)", "no route to host\n", "sync photos"),
+            ("Cron (failed)", "no route to host\n", None),
+            ("Cron - Offsite backup", "cannot reach the server\nExit status: 7\n", "Offsite backup"),
+            ("ClamAV - Scan summary", "Infected files: 1\nExit status: 1\n", "Scan summary"),
+            ("USB Backup (shared folder=photos, device=/dev/sdc1) - Weekly", "Exit status: 23\n", "Weekly"),
+        )
+        for subject, body, name in cases:
+            notification = classify(subject, body)
+            self.assertEqual((notification.event, notification.severity), ("cron", "warning"), subject)
+            self.assertEqual(notification.fields.get("name"), name)
+        for body in ("Exit status: 7\nretried, all copied\n", "Exit status: 0\n", ""):
+            self.assertEqual(classify("Cron - Offsite backup", body).severity, "info", body)
+
+    def test_snapraid(self):
+        cases = (
+            ("SnapRAID - Sync/Scrub Job COMPLETED", "info"),
+            ("SnapRAID - WARNING - Number of deleted files (4) exceeded threshold (3)", "warning"),
+            ("SnapRAID - ERROR: Sync/Scrub Job FAILED", "critical"),
+            ("SnapRAID - ERROR: Data disk not found!", "critical"),
+            ("[COMPLETED] DIFF + SYNC + SCRUB Jobs (SnapRAID on nas)", "info"),
+            ("[WARNING] Deleted files (4) / (3) violation (SnapRAID on nas)", "warning"),
+            ("[WARNING] - SnapRAID configuration file not found!", "warning"),
+            ("[SEVERE WARNING] SYNC job ran but did not complete successfully (SnapRAID on nas)", "critical"),
+        )
+        for subject, severity in cases:
+            notification = classify(subject, "")
+            self.assertEqual((notification.event, notification.severity), ("cron", severity), subject)
+
+    def test_nvidia_and_standby_disk_alerts(self):
+        cases = (
+            ("[nas] NVIDIA GPU too hot: GPU 0 (NVIDIA GeForce RTX 3060)", "warning", False),
+            ("[nas] NVIDIA GPU not responding", "warning", False),
+            ("[nas] NVIDIA GPU error: Xid 79 (3 times)", "warning", False),
+            ("[nas] NVIDIA driver not loaded", "warning", False),
+            ("[nas] NVIDIA GPU responding again", "info", True),
+            ("[storagecenter] NVIDIA GPU temperature back to normal: GPU 0 (NVIDIA", "info", True),
+            ("nas is running from its STANDBY system disk", "critical", False),
+            ("nas is STILL running from its standby system disk", "critical", False),
+            ("nas: standby copies are PAUSED", "warning", False),
+            ("nas: NOTHING was copied: the standby was not recognised", "warning", False),
+            ("nas: copying the system disk to the standby FAILED", "warning", False),
+            ("nas: the standby system disk is out of date", "warning", False),
+            ("[nas] os-clone: copy failed", "warning", False),
+        )
+        for subject, severity, recovery in cases:
+            notification = classify(subject, "")
+            self.assertEqual(notification.event, "system", subject)
+            self.assertEqual((notification.severity, notification.recovery), (severity, recovery), subject)
+
+    def test_nvidia_alert_with_a_lost_subject(self):
+        notification = classify("", "GPU 0 is at 95 C.\n\n-- \nopenmediavault-nvidiamanagement\n")
+        self.assertEqual((notification.event, notification.severity), ("system", "warning"))
+        self.assertEqual(classify("", "GPU 0 is at 95 C.\n").event, "unknown")
+
+    def test_sudo_report(self):
+        notification = classify("*** SECURITY information for nas ***", "nas : bob : user NOT in sudoers\n")
+        self.assertEqual((notification.event, notification.severity), ("auth", "warning"))
 
     def test_unknown(self):
         notification = classify("Something else entirely", "body")

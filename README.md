@@ -25,8 +25,8 @@ Details: space usage test succeeded [current space usage = 92.4%]
 
 - Channels: Discord, Slack, Telegram, ntfy, Gotify, Email (text + HTML).
 - Event classes: monitoring file systems, monitoring CPU/memory/load,
-  monitoring services, S.M.A.R.T., RAID (mdadm), package updates, scheduled
-  tasks, authentication, system, other.
+  monitoring services, S.M.A.R.T., RAID (mdadm), ZFS pools, package updates,
+  scheduled tasks, authentication, Fail2ban, system, other.
 - Per channel: enable, event filter, skip recovery events, sender name.
 - Disk and share enrichment for file system and S.M.A.R.T. events.
 - Optional replacement of the stock openmediavault emails.
@@ -257,7 +257,9 @@ the first number is the openmediavault major release, so `8.x.y` targets
 openmediavault 8. Every release adds a changelog entry with a higher version,
 apt only upgrades when the version increases. Configuration migrations in
 `confdb/migrations.d/` are named after the version that introduces them and
-run once when upgrading from an older version. Tagging `v<version>` on GitHub
+run when upgrading from that version or an older one. One that must not run
+again on the next upgrade gets an `rc1` suffix, `8.3.0rc1` for a change
+released in 8.3.0. Tagging `v<version>` on GitHub
 builds the package and attaches it to a release, with the changelog entry as
 the release notes.
 
